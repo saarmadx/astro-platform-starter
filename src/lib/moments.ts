@@ -34,7 +34,7 @@ const STOP = new Set(
 );
 
 /** How excited each word sounds from its text alone (0 for ordinary words). */
-function wordHeat(words: Word[], gaming: boolean): number[] {
+function wordHeat(words: Word[], gaming: boolean, rage = false): number[] {
     const heat = words.map((w, i) => {
         const raw = w.text.trim();
         const n = norm(raw);
@@ -42,7 +42,7 @@ function wordHeat(words: Word[], gaming: boolean): number[] {
         let h = 0;
         if (LAUGH.test(n)) h += 2.5;
         else if (STRONG.has(n) || /^(no{3,}|yo{3,}|wha+t{2,}|go{3,}|ah{3,}|a{3,}h*)$/.test(n)) h += 2;
-        else if (SWEAR.test(n)) h += 1.2;
+        else if (SWEAR.test(n)) h += rage ? 2.4 : 1.2;
         else if (MEDIUM.has(n)) h += 0.35;
         if (gaming && GAMING.has(n)) h += 0.6;
         if (/[!]/.test(raw)) h += 1;
@@ -69,21 +69,25 @@ function percentile(sorted: number[], p: number) {
     return sorted[Math.min(sorted.length - 1, Math.max(0, Math.floor(p * (sorted.length - 1))))];
 }
 
-type Curve = { score: number[]; talk: number[]; signals: { reaction: number[]; chat: number[]; voice: number[]; words: number[] } };
+type Curve = { score: number[]; talk: number[]; signals: { reaction: number[]; chat: number[]; voice: number[]; words: number[]; silence: number[] } };
 
 /** Interest score per second. */
 export function interestCurve(t: Transcript, events: AudioEvent[], duration: number, mode: ContentMode = 'viral'): Curve {
     const n = Math.max(1, Math.ceil(duration));
-    const gaming = mode === 'gaming';
-    const W = gaming
-        ? { reaction: 2.5, chat: 4, voice: 2, words: 1.4, rate: 0.5, loud: 1.2 }
-        : mode === 'funny'
-          ? { reaction: 3, chat: 4, voice: 1.2, words: 0.9, rate: 0.3, loud: 0.6 }
-          : { reaction: 2.5, chat: 4, voice: 1.2, words: 1, rate: 0.4, loud: 0.8 };
+    const gaming = mode === 'gaming' || mode === 'rage';
+    const W = mode === 'rage'
+        ? { reaction: 1, chat: 3, voice: 3.2, words: 1.7, rate: 0.6, loud: 1.6, silence: 0 }
+        : mode === 'awkward'
+          ? { reaction: 1.5, chat: 3, voice: 0.3, words: 0.4, rate: 0, loud: 0, silence: 3.5 }
+          : gaming
+            ? { reaction: 2.5, chat: 4, voice: 2, words: 1.4, rate: 0.5, loud: 1.2, silence: 0 }
+            : mode === 'funny'
+              ? { reaction: 3, chat: 4, voice: 1.2, words: 0.9, rate: 0.3, loud: 0.6, silence: 0 }
+              : { reaction: 2.5, chat: 4, voice: 1.2, words: 1, rate: 0.4, loud: 0.8, silence: 0 };
     const talk = new Array(n).fill(0);
     const wordSig = new Array(n).fill(0);
     const rate = new Array(n).fill(0);
-    const heat = wordHeat(t.words, gaming);
+    const heat = wordHeat(t.words, gaming, mode === 'rage');
     t.words.forEach((w, i) => {
         const a = Math.max(0, Math.floor(w.start));
         const b = Math.min(n - 1, Math.floor(Math.max(w.start, w.end - 0.01)));
@@ -125,7 +129,28 @@ export function interestCurve(t: Transcript, events: AudioEvent[], duration: num
         for (let k = a; k <= b; k++) target[k] = 1;
     }
 
-    const raw = new Array(n).fill(0).map((_, k) => W.reaction * reaction[k] + W.chat * chat[k] + W.voice * voice[k] + W.words * Math.min(4, wordSig[k]) + W.rate * fast[k] + W.loud * loudEv[k]);
+    // awkward silences: someone talks, then nobody says anything for a moment (and it is quiet,
+    // so it isn't laughing or game noise). Long gaps (minutes of gameplay) are not awkward.
+    const silence = new Array(n).fill(0);
+    if (W.silence) {
+        const dbAt = (x: number) => (e ? e.db[Math.floor(x / e.step)] ?? -90 : -90);
+        const speech = e ? t.words.map((w) => dbAt((w.start + w.end) / 2)).filter((d) => d > -80).sort((a, b) => a - b) : [];
+        const speechDb = speech.length ? percentile(speech, 0.5) : 0;
+        for (let i = 0; i + 1 < t.words.length; i++) {
+            const from = t.words[i].end;
+            const gap = t.words[i + 1].start - from;
+            if (gap < 1.2 || gap > 8) continue;
+            if (e && speech.length) {
+                const lv: number[] = [];
+                for (let x = from + 0.2; x < t.words[i + 1].start - 0.1; x += e.step) lv.push(dbAt(x));
+                if (lv.length && percentile([...lv].sort((a, b) => a - b), 0.5) > speechDb - 10) continue;
+            }
+            const v = Math.min(1, gap / 2.5);
+            for (let k = Math.floor(from); k <= Math.min(n - 1, Math.floor(Math.min(from + 4, from + gap))); k++) silence[k] = Math.max(silence[k], v);
+        }
+    }
+
+    const raw = new Array(n).fill(0).map((_, k) => W.reaction * reaction[k] + W.chat * chat[k] + W.voice * voice[k] + W.words * Math.min(4, wordSig[k]) + W.rate * fast[k] + W.loud * loudEv[k] + W.silence * silence[k]);
     // spread over neighbouring seconds: a moment is a few seconds, not a single instant
     const k5 = [0.25, 0.6, 1, 0.6, 0.25];
     const score = raw.map((_, i) => {
@@ -137,9 +162,9 @@ export function interestCurve(t: Transcript, events: AudioEvent[], duration: num
     for (let i = 0; i < n; i++) {
         let near = 0;
         for (let d = -4; d <= 4; d++) near += talk[i + d] ?? 0;
-        if (near < 0.4 && !chat[i] && !reaction[i]) score[i] *= 0.15;
+        if (near < 0.4 && !chat[i] && !reaction[i] && !silence[i]) score[i] *= 0.15;
     }
-    return { score, talk, signals: { reaction, chat, voice, words: wordSig } };
+    return { score, talk, signals: { reaction, chat, voice, words: wordSig, silence } };
 }
 
 const sentenceStart = (segs: Segment[], i: number) => i === 0 || /[.!?…]$/.test(segs[i - 1].text.trim()) || segs[i].start - segs[i - 1].end > 0.6;
@@ -149,10 +174,11 @@ export function findMoments(t: Transcript, events: AudioEvent[], o: Opts, durati
     const segs = t.segments;
     if (!segs.length || !t.words.length) return [];
     const mode = o.mode ?? 'viral';
-    const gaming = mode === 'gaming';
+    const gaming = mode === 'gaming' || mode === 'rage';
+    const awkward = mode === 'awkward';
     const { score, signals } = interestCurve(t, events, duration, mode);
     const n = score.length;
-    const target = Math.max(o.minSeconds, Math.min(o.maxSeconds, gaming ? 24 : mode === 'funny' ? 22 : 30));
+    const target = Math.max(o.minSeconds, Math.min(o.maxSeconds, awkward ? 18 : gaming ? 24 : mode === 'funny' ? 22 : 30));
 
     // peaks: the highest point within ±4 seconds
     const peaks: number[] = [];
@@ -165,7 +191,7 @@ export function findMoments(t: Transcript, events: AudioEvent[], o: Opts, durati
     peaks.sort((a, b) => score[b] - score[a]);
     const top = score[peaks[0]] ?? 1;
 
-    const heat = wordHeat(t.words, gaming);
+    const heat = wordHeat(t.words, gaming, mode === 'rage');
     const chosen: Clip[] = [];
     for (const p of peaks) {
         if (chosen.length >= o.maxClips) break;
@@ -185,6 +211,11 @@ export function findMoments(t: Transcript, events: AudioEvent[], o: Opts, durati
         if (wEnd && wEnd.end - end < 2) end = wEnd.end;
         const seg = segs.find((s) => s.start <= end && s.end >= end);
         if (seg && seg.end - end < 2.5 && seg.end > end) end = seg.end; // finish the sentence
+        if (awkward) {
+            // keep the whole silence and the first line that breaks it (the reaction is the payoff)
+            const after = segs.find((s) => s.start >= r - 0.5);
+            if (after && after.end - end < 8) end = Math.max(end, after.end);
+        }
         end = Math.min(duration, end + 0.4);
 
         // start: a sentence start that gives the setup, close to the ideal length, ideally after a pause
@@ -240,7 +271,9 @@ export function findMoments(t: Transcript, events: AudioEvent[], o: Opts, durati
             const k = t.words.indexOf(hot[0].w);
             why.push(`“${t.words.slice(k, k + 4).map((w) => w.text).join(' ').replace(/[.,]$/, '')}”`);
         }
-        const category = swearing && voiceHere ? 'Rage' : reactionHere ? 'Funny' : gaming ? (voiceHere || hot.length ? 'Hype' : 'Funny') : voiceHere ? 'Surprising' : 'Funny';
+        const silent = signals.silence.slice(l, r + 1).some((x) => x > 0);
+        if (silent && awkward) why.unshift('an awkward silence after a line');
+        const category = awkward ? 'Awkward' : mode === 'rage' ? 'Rage' : swearing && voiceHere ? 'Rage' : reactionHere ? 'Funny' : gaming ? (voiceHere || hot.length ? 'Hype' : 'Funny') : voiceHere ? 'Surprising' : 'Funny';
 
         // title: the line right at the moment (the punchline or the exclamation)
         const inside = segs.filter((s) => s.end > start && s.start < end);
@@ -248,7 +281,9 @@ export function findMoments(t: Transcript, events: AudioEvent[], o: Opts, durati
         // after a laugh, the punchline is the line just before it
         const laugh = events.find((ev) => ev.type === 'reaction' && ev.start <= r + 3 && ev.end >= l);
         const punchline = laugh ? [...segs].reverse().find((s) => s.end <= laugh.start + 0.3 && s.start >= start) : undefined;
-        const quote = (punchline ?? atPeak.find((s) => hot.some((x) => x.w.start >= s.start && x.w.start <= s.end)) ?? atPeak[atPeak.length - 1] ?? inside[inside.length - 1])?.text.trim() ?? '';
+        // awkward: the line that caused the silence
+        const cause = awkward ? [...segs].reverse().find((s) => s.end <= l + 1 && s.start >= start) : undefined;
+        const quote = (cause ?? punchline ?? atPeak.find((s) => hot.some((x) => x.w.start >= s.start && x.w.start <= s.end)) ?? atPeak[atPeak.length - 1] ?? inside[inside.length - 1])?.text.trim() ?? '';
         const shortTitle = quote.length > 62 ? `${quote.slice(0, 60).trim()}…` : quote;
         const words = t.words.filter((w) => w.start >= start && w.end <= end);
         const keywords = [...new Set(words.map((w) => norm(w.text)).filter((w) => w.length >= 5 && !STOP.has(w)))].sort((a, b) => b.length - a.length).slice(0, 4);
@@ -265,9 +300,9 @@ export function findMoments(t: Transcript, events: AudioEvent[], o: Opts, durati
             subscores: { hook: Math.max(40, scoreOut - 8), flow: Math.max(40, scoreOut - 4), value: scoreOut, shareability: Math.max(40, scoreOut - 6) },
             reason: why.length ? `${why[0][0].toUpperCase()}${why[0].slice(1)}${why.length > 1 ? `, plus ${why.slice(1).join(' and ')}` : ''}.` : 'The most lively part of this stretch.',
             description: shortTitle,
-            hashtags: gaming ? ['gaming', 'shorts', 'funny'] : category === 'Funny' ? ['funny', 'shorts', 'comedy'] : ['shorts'],
+            hashtags: awkward ? ['awkward', 'cringe', 'shorts'] : gaming ? ['gaming', 'shorts', 'funny'] : category === 'Funny' ? ['funny', 'shorts', 'comedy'] : ['shorts'],
             keywords,
-            emojis: punchWord ? [{ word: punchWord.text, emoji: category === 'Rage' ? '💀' : category === 'Hype' || category === 'Surprising' ? '😱' : '😂' }] : []
+            emojis: punchWord ? [{ word: punchWord.text, emoji: category === 'Awkward' ? '😬' : category === 'Rage' ? '💀' : category === 'Hype' || category === 'Surprising' ? '😱' : '😂' }] : []
         });
     }
     return chosen.sort((a, b) => b.score - a.score);

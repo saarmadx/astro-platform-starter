@@ -4,7 +4,7 @@ export type Energy = { step: number; db: number[] };
 export type Transcript = { language: string; words: Word[]; segments: Segment[]; energy?: Energy };
 export type AudioEvent = { start: number; end: number; type: 'reaction' | 'loud' | 'chat' | 'hype'; strength: number; label?: string };
 
-export type ContentMode = 'viral' | 'funny' | 'gaming' | 'insightful' | 'story' | 'hot-takes';
+export type ContentMode = 'viral' | 'funny' | 'awkward' | 'gaming' | 'rage' | 'insightful' | 'story' | 'hot-takes';
 /** where captions come from: free on this PC, or OpenAI (paid) */
 export type AsrEngine = 'local' | 'openai';
 /** how clips are picked: free laugh detector, free via Claude chat copy/paste, or Claude API (paid) */
@@ -152,6 +152,8 @@ export type Project = {
         maxClips: number;
         topic: string;
         mode?: ContentMode;
+        /** several kinds of moments at once (each gets its own best clips); `mode` is the first one */
+        modes?: ContentMode[];
         asr?: AsrEngine;
         asrQuality?: AsrQuality;
         language?: string;

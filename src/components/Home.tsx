@@ -43,8 +43,10 @@ const LENGTHS = [
 
 export const MODES: { id: ContentMode; label: string; hint: string }[] = [
     { id: 'viral', label: 'Most viral', hint: 'Best of everything' },
-    { id: 'funny', label: 'Funny', hint: 'Jokes, banter, reactions' },
-    { id: 'gaming', label: '🎮 Gaming', hint: 'Rage, fails, chaos, hype' },
+    { id: 'funny', label: '😂 Funny', hint: 'Jokes, banter, reactions' },
+    { id: 'awkward', label: '😬 Awkward', hint: 'Silences, cringe, bombs' },
+    { id: 'gaming', label: '🎮 Gaming', hint: 'Fails, chaos, hype' },
+    { id: 'rage', label: '🤬 Rage', hint: 'Yelling, losing it' },
     { id: 'insightful', label: 'Insightful', hint: 'Advice and facts' },
     { id: 'story', label: 'Stories', hint: 'Anecdotes with a payoff' },
     { id: 'hot-takes', label: 'Hot takes', hint: 'Bold opinions, debates' }
@@ -93,7 +95,9 @@ export default function Home({ projects, running, onCreate, onOpen, onOpenClip, 
         if (t && t !== 'none' && TEMPLATES.some((x) => x.id === t)) setTemplate(t);
     }, []);
     const [topic, setTopic] = useState('');
-    const [mode, setMode] = useState<ContentMode>('funny');
+    // one or more kinds of moments; each gets its own best clips
+    const [modes, setModes] = useState<ContentMode[]>(['funny']);
+    const toggleMode = (m: ContentMode) => setModes((cur) => (cur.includes(m) ? (cur.length > 1 ? cur.filter((x) => x !== m) : cur) : [...cur, m]));
     const [picker, setPicker] = useState<Picker>('chat');
     const [asr, setAsr] = useState<AsrEngine>('local');
     const [language, setLanguage] = useState('english');
@@ -192,7 +196,7 @@ export default function Home({ projects, running, onCreate, onOpen, onOpenClip, 
                     highlight: tpl.defaultHighlight,
                     keepShape: captionsOnly && keepShape,
                     preset,
-                    options: { minSeconds: len.min, maxSeconds: len.max, maxClips, topic, mode, picker, asr, language, asrQuality, captionsOnly, speedBoost: speedBoost && asr === 'local' && !captionsOnly, faceZoom: faceZoom && !captionsOnly }
+                    options: { minSeconds: len.min, maxSeconds: len.max, maxClips, topic, mode: modes[0], modes, picker, asr, language, asrQuality, captionsOnly, speedBoost: speedBoost && asr === 'local' && !captionsOnly, faceZoom: faceZoom && !captionsOnly }
                 }))
             );
             // a batch stays on this page: get ready for the next one
@@ -311,21 +315,27 @@ export default function Home({ projects, running, onCreate, onOpen, onOpenClip, 
                                 ))}
                             </div>
                         </Option>
-                        <Option label="What are you looking for?">
-                            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                        <Option label="What are you looking for? (pick one or more)">
+                            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" data-modes>
                                 {MODES.map((m) => (
-                                    <button key={m.id} onClick={() => setMode(m.id)} className={`rounded-xl border px-3 py-2 text-left ${mode === m.id ? 'border-accent bg-accent/10' : 'border-white/10 hover:bg-white/5'}`}>
+                                    <button key={m.id} aria-pressed={modes.includes(m.id)} onClick={() => toggleMode(m.id)} className={`relative rounded-xl border px-3 py-2 text-left ${modes.includes(m.id) ? 'border-accent bg-accent/10' : 'border-white/10 hover:bg-white/5'}`}>
+                                        {modes.includes(m.id) && <span className="absolute top-1.5 right-2 text-xs text-accent">✓</span>}
                                         <span className="block text-sm font-bold">{m.label}</span>
                                         <span className="block text-xs text-muted">{m.hint}</span>
                                     </button>
                                 ))}
                             </div>
+                            {modes.length > 1 && (
+                                <span className="text-xs text-muted">
+                                    Each kind gets its own best clips: about {Math.max(1, Math.floor(maxClips / modes.length))} each out of {maxClips}.{maxClips < modes.length ? ' Raise the number of clips to get one of each.' : ''}
+                                </span>
+                            )}
                         </Option>
                         <Option label="Clip length">
                             <Segmented value={length} onChange={setLength} items={LENGTHS.map((l) => ({ id: l.id, label: l.label }))} />
                         </Option>
                         <Option label={`Number of clips: ${maxClips}`}>
-                            <input type="range" min={1} max={20} value={maxClips} onChange={(e) => setMaxClips(+e.target.value)} className="w-full accent-[var(--color-accent)]" />
+                            <input type="range" min={1} max={25} value={maxClips} onChange={(e) => setMaxClips(+e.target.value)} className="w-full accent-[var(--color-accent)]" />
                         </Option>
                         </>)}
                         <Option label="Aspect ratio">

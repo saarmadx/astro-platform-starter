@@ -1,7 +1,8 @@
 import type { APIRoute } from 'astro';
 import Anthropic from '@anthropic-ai/sdk';
 import { checkAccess, json } from '../../lib/server';
-import { annotate, MODE_GUIDE, systemPrompt } from '../../lib/prompts';
+import { annotate, countRule, MODE_GUIDE, systemPrompt } from '../../lib/prompts';
+import { balanceByCategory, MODE_LABEL } from '../../lib/modes';
 
 export const prerender = false;
 
@@ -46,7 +47,7 @@ const CLIPS_SCHEMA = {
                     title: { type: 'string', description: 'Specific, catchy title under 70 characters.' },
                     start: { type: 'number' },
                     end: { type: 'number' },
-                    category: { type: 'string', enum: ['Funny', 'Insight', 'Story', 'Hot take', 'Emotional', 'Surprising'] },
+                    category: { type: 'string', enum: ['Funny', 'Awkward', 'Rage', 'Gaming', 'Viral', 'Insight', 'Story', 'Hot take', 'Emotional', 'Surprising'] },
                     hook: { type: 'string', description: 'The opening line that grabs attention.' },
                     score: { type: 'integer', description: 'Overall predicted performance 0-100.' },
                     subscores: {
@@ -131,25 +132,29 @@ export const POST: APIRoute = async ({ request }) => {
         maxClips?: number;
         topic?: string;
         mode?: Mode;
+        modes?: Mode[];
     };
     const segments = body.segments ?? [];
     if (segments.length === 0) return json({ error: 'Transcript is empty.' }, 400);
     const events = (body.events ?? []).filter((e) => e && e.end > e.start).slice(0, 300);
     const mode: Mode = body.mode && body.mode in MODE_GUIDE ? body.mode : 'viral';
+    const modes: Mode[] = (body.modes ?? []).filter((m) => m in MODE_GUIDE).slice(0, 8);
+    if (!modes.length) modes.push(mode);
+    const laughy = modes.some((m) => m === 'funny' || m === 'gaming' || m === 'awkward');
     const minSeconds = clamp(body.minSeconds ?? 15, 5, 170);
     const maxSeconds = clamp(body.maxSeconds ?? 60, minSeconds + 5, 180);
-    const maxClips = clamp(body.maxClips ?? 8, 1, 20);
+    const maxClips = clamp(body.maxClips ?? 8, 1, 25);
     const videoEnd = Math.max(body.duration ?? 0, segments[segments.length - 1].end);
     const focus = body.topic?.trim() ? `\nThe creator especially wants moments about: ${body.topic.trim().slice(0, 200)}` : '';
 
-    const system = systemPrompt(mode);
+    const system = systemPrompt(modes);
 
     try {
         // Pass 1: scout the whole transcript for many candidates
-        const scoutCount = Math.min(40, maxClips * 3);
+        const scoutCount = Math.min(60, maxClips * 3);
         const scout = await ask<{ candidates: { start: number; end: number; note: string }[] }>(
             system,
-            `<transcript>\n${annotate(segments, events)}\n</transcript>\n\nScan the whole transcript and list up to ${scoutCount} candidate moments, each roughly ${minSeconds}-${maxSeconds} seconds long. Cast a wide net: a second editor will review them closely.${focus}`,
+            `<transcript>\n${annotate(segments, events)}\n</transcript>\n\nScan the whole transcript and list up to ${scoutCount} candidate moments, each roughly ${minSeconds}-${maxSeconds} seconds long${modes.length > 1 ? `, covering every kind (${modes.map((m) => MODE_LABEL[m]).join(', ')})` : ''}. Cast a wide net: a second editor will review them closely.${focus}`,
             CANDIDATES_SCHEMA,
             'medium'
         );
@@ -164,12 +169,12 @@ export const POST: APIRoute = async ({ request }) => {
             .join('\n\n');
         const final = await ask<{ clips: Clip[] }>(
             system,
-            `${reviewed}\n\nYou are the final editor. Each candidate above includes the transcript around it. For each one, judge honestly whether it truly works as a standalone clip for a stranger${(mode === 'funny' || mode === 'gaming') ? ' (would they actually laugh?)' : ''}. Then choose the best ${maxClips} at most, and drop anything weak even if that leaves fewer clips.
+            `${reviewed}\n\nYou are the final editor. Each candidate above includes the transcript around it. For each one, judge honestly whether it truly works as a standalone clip for a stranger${laughy ? ' (would they actually laugh or cringe?)' : ''}. Then ${countRule(modes, maxClips)}, and drop anything weak even if that leaves fewer clips.
 
 For every clip you keep:
-- Fix the start and end using the transcript timestamps: start right at the hook or setup, end right after the payoff${(mode === 'funny' || mode === 'gaming') ? ' or laugh, keeping any reaction that follows the punchline' : ''}.
+- Fix the start and end using the transcript timestamps: start right at the hook or setup, end right after the payoff${laughy ? ' or laugh, keeping any reaction that follows the punchline' : ''}.
 - Keep it between ${minSeconds} and ${maxSeconds} seconds.
-- Score it 0-100 honestly with the four part scores (hook, flow, value = how ${(mode === 'funny' || mode === 'gaming') ? 'funny' : 'valuable or entertaining'} it is, shareability).
+- Score it 0-100 honestly with the four part scores (hook, flow, value = how ${laughy ? 'funny' : 'valuable or entertaining'} it is, shareability).
 - Write a title that is specific to the moment, a hook line quoted from the clip, 3-6 keywords that are single words actually spoken in the clip, 2-4 emoji each tied to one spoken word, and 3 alternative titles in different styles (a quote, a question, a "POV:" or reaction style).${focus}`,
             CLIPS_SCHEMA,
             'high'
@@ -192,7 +197,8 @@ For every clip you keep:
         // drop near-duplicates, keeping the higher score
         const kept: typeof clips = [];
         for (const c of clips) if (!kept.some((k) => overlap(k, c) > 0.5)) kept.push(c);
-        clips = kept.slice(0, maxClips);
+        // several kinds: every kind keeps its best clips instead of one kind filling every slot
+        clips = modes.length > 1 ? balanceByCategory(kept, modes.map((m) => MODE_LABEL[m]), maxClips) : kept.slice(0, maxClips);
 
         return json({ clips });
     } catch (err) {

@@ -14,6 +14,7 @@ import { textOverlayPng, wrap } from '../lib/draw';
 import { perLine, TITLE_FONT } from '../lib/templates';
 import type { Brand, ContentMode, Picker, Project } from '../lib/types';
 import { MODES, PICKERS } from './Home';
+import { MODE_LABEL, modesOf } from '../lib/modes';
 import type { LoadedVideo } from './Studio';
 import { Bar, fmt, scoreTone } from './ui';
 
@@ -121,18 +122,10 @@ export default function ProjectView({ project, video, progress, error, brand, on
                             </button>
                         ))}
                     </div>
-                    <select
-                        className="input !w-auto !py-2 text-sm"
-                        value={project.options.mode ?? 'viral'}
-                        onChange={(e) => onChange({ ...project, options: { ...project.options, mode: e.target.value as ContentMode } })}
-                        aria-label="Type of moments to find"
-                    >
-                        {MODES.map((m) => (
-                            <option key={m.id} value={m.id}>
-                                {m.label}
-                            </option>
-                        ))}
-                    </select>
+                    <ModesMenu
+                        modes={modesOf(project.options)}
+                        onChange={(ms) => onChange({ ...project, options: { ...project.options, mode: ms[0], modes: ms } })}
+                    />
                     <select
                         className="input !w-auto !py-2 text-sm"
                         value={project.options.picker ?? 'laughs'}
@@ -296,7 +289,7 @@ function PastePanel({ project, onPaste }: { project: Project; onPaste: (answer: 
     const parts = useMemo(() => {
         const t = project.transcript!;
         const o = project.options;
-        const opts = { mode: o.mode ?? 'funny', minSeconds: o.minSeconds, maxSeconds: o.maxSeconds, maxClips: o.maxClips, topic: o.topic };
+        const opts = { mode: o.mode ?? 'funny', modes: modesOf(o), minSeconds: o.minSeconds, maxSeconds: o.maxSeconds, maxClips: o.maxClips, topic: o.topic };
         const chunks = splitForChat(t.segments, projectEvents(project));
         const perPart = Math.max(2, Math.ceil(o.maxClips / chunks.length) + 1);
         return chunks.map((c, i) => chatPrompt(c.segments, c.events, { ...opts, maxClips: chunks.length > 1 ? perPart : o.maxClips }, { index: i, count: chunks.length }));
@@ -549,6 +542,34 @@ function CompilationMaker({ project, clips, video, brand, onClose }: { project: 
                 </div>
                 <p className="text-xs text-muted">Each clip is exported with its own captions and effects, then everything is joined. This takes about as long as exporting each clip.</p>
             </div>
+        </div>
+    );
+}
+
+/** Pick one or more kinds of moments for "Find new clips". */
+function ModesMenu({ modes, onChange }: { modes: ContentMode[]; onChange: (m: ContentMode[]) => void }) {
+    const [open, setOpen] = useState(false);
+    const toggle = (m: ContentMode) => onChange(modes.includes(m) ? (modes.length > 1 ? modes.filter((x) => x !== m) : modes) : [...modes, m]);
+    return (
+        <div className="relative">
+            <button className="input !w-auto !py-2 text-left text-sm" onClick={() => setOpen(!open)} aria-label="Type of moments to find" aria-expanded={open}>
+                {modes.map((m) => MODE_LABEL[m]).join(' + ')} ▾
+            </button>
+            {open && (
+                <>
+                    <div className="fixed inset-0 z-30" onClick={() => setOpen(false)} />
+                    <div className="absolute z-40 mt-1 flex w-56 flex-col gap-0.5 rounded-xl border border-white/10 bg-surface p-1.5 shadow-xl" data-modes-menu>
+                        {MODES.map((m) => (
+                            <label key={m.id} className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-white/5">
+                                <input type="checkbox" checked={modes.includes(m.id)} onChange={() => toggle(m.id)} className="accent-[var(--color-accent)]" />
+                                <span className="font-semibold">{m.label}</span>
+                                <span className="ml-auto text-xs text-muted">{m.hint}</span>
+                            </label>
+                        ))}
+                        <p className="px-2 pt-1 text-xs text-muted">Each kind gets its own best clips. Click “Find new clips” to use them.</p>
+                    </div>
+                </>
+            )}
         </div>
     );
 }

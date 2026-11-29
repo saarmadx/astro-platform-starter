@@ -1,6 +1,7 @@
 // Instructions for finding clips. Shared by the paid API route and the free
 // "paste into Claude chat" option so both get the same quality of guidance.
 import type { AudioEvent, ContentMode, Segment } from './types';
+import { MODE_LABEL } from './modes';
 
 type Mode = ContentMode;
 
@@ -45,6 +46,23 @@ Avoid:
 - Moments that only make sense with earlier context.
 
 Timing: start just before the action or the setup line (a few seconds of build-up), end 1 to 3 seconds after the peak reaction. Prefer 15 to 45 seconds.`,
+    awkward: `Find the most AWKWARD moments: the cringe that makes viewers laugh or wince.
+
+Strong signals:
+- A silence that hangs: someone says something and nobody answers for a second or two (gaps between transcript lines, no REACTION right away).
+- A joke that bombs, a weird question, an answer nobody expected, someone saying the wrong thing.
+- Misunderstandings, mixed-up words, someone getting caught out, a "...okay" or "anyway..." to escape the moment.
+- Uncomfortable honesty, an overshare, a long stare, nervous laughter after a pause.
+
+Timing: start at the line that causes it (a little setup if needed), keep the whole silence, and end right after the first reaction or the awkward recovery line. Prefer 10 to 35 seconds.`,
+    rage: `Find the best RAGE moments: the streamer losing it.
+
+Strong signals:
+- Yelling, screaming at the game or at other players, swearing streaks, "ARE YOU KIDDING ME", "NO NO NO".
+- Deaths, fails, betrayals, getting robbed or arrested right before a win, controllers or desks getting hit.
+- ((LOUD ...)) markers and ((HYPE ...)) markers with angry words are the strongest evidence.
+
+Timing: start a few seconds before what triggers it, end 1 to 2 seconds after the outburst peaks. Prefer 10 to 35 seconds.`,
     insightful: `Find the most useful and surprising insights: clear advice, counter-intuitive facts, "I wish I knew this earlier" moments, and simple explanations of hard ideas. Each clip must teach one complete idea.`,
     story: `Find the best stories: personal anecdotes with stakes, tension and a payoff or twist, and emotional moments. Each clip must contain a full story arc or one complete emotional beat.`,
     'hot-takes': `Find the boldest opinions and debates: controversial takes, disagreements, predictions and strong reactions that make viewers want to comment. Each clip must state the take clearly and include the best argument for it.`
@@ -79,10 +97,26 @@ export function annotate(segments: Segment[], events: AudioEvent[], from = 0, to
 }
 
 
-export function systemPrompt(mode: Mode): string {
+/** Several content types: each with its own guide, and the clip's category names its type. */
+function modesGuide(modes: Mode[]): string {
+    if (modes.length === 1) return MODE_GUIDE[modes[0]];
+    return `The creator wants SEVERAL kinds of moments from this video: ${modes.map((m) => MODE_LABEL[m]).join(', ')}. Treat each kind as its own search and find the best clips of each kind.
+
+${modes.map((m) => `## ${MODE_LABEL[m]}\n${MODE_GUIDE[m]}`).join('\n\n')}`;
+}
+
+/** What to ask for, how many per type, and how to label them. */
+export function countRule(modes: Mode[], maxClips: number): string {
+    if (modes.length === 1) return `keep only the best ${maxClips} at most (fewer if the rest are weak)`;
+    const per = Math.max(1, Math.floor(maxClips / modes.length));
+    return `keep up to ${maxClips} clips in total: for EACH kind (${modes.map((m) => MODE_LABEL[m]).join(', ')}) its own best clips, about ${per} per kind (fewer for a kind if this video has no good ones, then give the extra slots to the other kinds). Set "category" to the kind the clip was picked for, exactly one of: ${modes.map((m) => `"${MODE_LABEL[m]}"`).join(', ')}`;
+}
+
+export function systemPrompt(mode: Mode | Mode[]): string {
+    const modes = Array.isArray(mode) ? mode : [mode];
     return `You are a top short-form video editor who turns long videos (podcasts, streams, interviews, vlogs) into YouTube Shorts, TikToks and Reels that people watch to the end and share.
 
-${MODE_GUIDE[mode]}
+${modesGuide(modes)}
 
 Markers in the transcript: ((REACTION)) laughter or a loud reaction with few words, ((LOUD)) raised voices, ((HYPE)) excited exclamations like "no way" or "bro what", ((CHAT SPIKE)) the live chat exploded. Several markers close together are the strongest evidence of a great moment; a marker alone is only a hint, so check that the words around it really work as a clip.
 
@@ -93,24 +127,26 @@ ${BASE_RULES}`;
 export function chatPrompt(
     segments: Segment[],
     events: AudioEvent[],
-    o: { mode: Mode; minSeconds: number; maxSeconds: number; maxClips: number; topic: string },
+    o: { mode: Mode; modes?: Mode[]; minSeconds: number; maxSeconds: number; maxClips: number; topic: string },
     part?: { index: number; count: number }
 ): string {
+    const modes = o.modes?.length ? o.modes : [o.mode];
+    const laughy = modes.some((m) => m === 'funny' || m === 'gaming' || m === 'awkward');
     const focus = o.topic.trim() ? `\nThe creator especially wants moments about: ${o.topic.trim()}` : '';
     const partNote = part && part.count > 1 ? `\n\nThis is part ${part.index + 1} of ${part.count} of a long video. Only pick moments inside this part; times are already the real times in the full video.` : '';
-    return `${systemPrompt(o.mode)}${partNote}
+    return `${systemPrompt(modes)}${partNote}
 
 <transcript>
 ${annotate(segments, events)}
 </transcript>
 
-Read the whole transcript, consider many candidate moments, then keep only the best ${o.maxClips} at most (fewer if the rest are weak). Each clip must be between ${o.minSeconds} and ${o.maxSeconds} seconds.${(o.mode === 'funny' || o.mode === 'gaming') ? ' Ask yourself for each one: would a stranger actually laugh?' : ''}${focus}
+Read the whole transcript, consider many candidate moments, then ${countRule(modes, o.maxClips)}. Each clip must be between ${o.minSeconds} and ${o.maxSeconds} seconds.${laughy ? ' Ask yourself for each one: would a stranger actually laugh or cringe?' : ''}${focus}
 
-For each clip: fix the start and end from the transcript timestamps (start at the hook or setup, end right after the payoff${(o.mode === 'funny' || o.mode === 'gaming') ? ' or laugh' : ''}), score it 0-100 honestly with four part scores (hook, flow, value = how ${(o.mode === 'funny' || o.mode === 'gaming') ? 'funny' : 'valuable or entertaining'} it is, shareability), write a specific title, quote the hook line, give 3-6 keywords (single words actually spoken in the clip), 2-4 emoji each tied to one spoken word, and 3 alternative titles in different styles (a quote, a question, a "POV:" or reaction style).
+For each clip: fix the start and end from the transcript timestamps (start at the hook or setup, end right after the payoff${laughy ? ' or laugh' : ''}), score it 0-100 honestly with four part scores (hook, flow, value = how ${laughy ? 'funny' : 'valuable or entertaining'} it is, shareability), write a specific title, quote the hook line, give 3-6 keywords (single words actually spoken in the clip), 2-4 emoji each tied to one spoken word, and 3 alternative titles in different styles (a quote, a question, a "POV:" or reaction style).
 
 Reply with ONLY a JSON array, best clip first, in exactly this shape:
 [{"title":"...","start":12.3,"end":48.9,"category":"Funny","hook":"...","score":87,"subscores":{"hook":90,"flow":85,"value":88,"shareability":84},"reason":"...","description":"...","hashtags":["...","..."],"keywords":["...","..."],"emojis":[{"word":"...","emoji":"😂"}],"altTitles":["...","...","..."]}]
-category is one of: Funny, Insight, Story, Hot take, Emotional, Surprising.`;
+${modes.length > 1 ? `category is the kind the clip was picked for: ${modes.map((m) => MODE_LABEL[m]).join(', ')}.` : 'category is one of: Funny, Awkward, Rage, Insight, Story, Hot take, Emotional, Surprising.'}`;
 }
 
 /** Splits a long transcript into parts that each fit comfortably in one chat message. */
