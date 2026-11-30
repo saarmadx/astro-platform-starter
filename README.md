@@ -82,6 +82,10 @@ Press `Ctrl+C` in PowerShell to stop the app.
 5. Leave the ComfyUI black window open while you use StoryForge.
 
 ### 6. Run StoryForge
+**Easiest:** open the `storyforge` folder (File Explorer → Documents → storyforge) and double-click **Start StoryForge.bat**.
+It updates StoryForge, starts it and opens your browser. Keep its black window open while you work.
+
+Or in PowerShell:
 ```powershell
 cd $HOME\Documents\storyforge
 npm run dev
