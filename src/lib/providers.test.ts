@@ -78,3 +78,35 @@ describe('ComfyUIImage', () => {
         await expect(new ComfyUIImage(cfg, 5).generate({ prompt: '', negative: '', width: 8, height: 8, seed: 1 })).rejects.toThrow(/CUDA out of memory/);
     });
 });
+
+describe('ComfyUIVideo', () => {
+    it('uploads the keyframe, fills frames/fps and returns the saved video', async () => {
+        const { ComfyUIVideo } = await import('./providers/video');
+        const { mkdtemp, writeFile } = await import('node:fs/promises');
+        const os = await import('node:os');
+        const path = await import('node:path');
+        const dir = await mkdtemp(path.join(os.tmpdir(), 'sfv-'));
+        const img = path.join(dir, 'key.png');
+        await writeFile(img, 'PNG');
+        let queued: { prompt: Record<string, { class_type: string; inputs: Record<string, unknown> }> } | undefined;
+        const url = await fake((req, body, res) => {
+            if (req.url === '/upload/image') return res.end(JSON.stringify({ name: 'storyforge_key.png', subfolder: '' }));
+            if (req.url === '/prompt') {
+                queued = JSON.parse(body);
+                return res.end(JSON.stringify({ prompt_id: 'v1' }));
+            }
+            if (req.url === '/history/v1') return res.end(JSON.stringify({ v1: { outputs: { '12': { images: [{ filename: 'storyforge_00001.mp4', subfolder: 'video', type: 'output' }], animated: [true] } }, status: { status_str: 'success', completed: true } } }));
+            if (req.url?.startsWith('/view?filename=storyforge_00001.mp4&subfolder=video')) return res.end(Buffer.from('MP4DATA'));
+            res.statusCode = 404;
+            res.end();
+        });
+        const cfg = { ...getConfig().video, workflow: 'wan22-5b', fps: 24, maxSeconds: 5 };
+        const out = await new ComfyUIVideo(url, cfg, 5).animate({ image: img, prompt: 'p', negative: 'n', seconds: 2.4, seed: 3, camera: 'orbit' });
+        expect(out.data.toString()).toBe('MP4DATA');
+        expect(out.ext).toBe('mp4');
+        const nodes = Object.values(queued!.prompt);
+        expect(nodes.find((n) => n.class_type === 'LoadImage')!.inputs.image).toBe('storyforge_key.png');
+        expect(nodes.find((n) => n.class_type === 'Wan22ImageToVideoLatent')!.inputs).toMatchObject({ length: 65, width: cfg.width, height: cfg.height });
+        expect(nodes.find((n) => n.class_type === 'CreateVideo')!.inputs.fps).toBe(24);
+    });
+});

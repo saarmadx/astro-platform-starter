@@ -1,7 +1,7 @@
 import { enqueue } from '@/lib/queue';
 import { listProjects, newId, saveProject } from '@/lib/storage';
 import { STYLE_PRESETS } from '@/lib/styles';
-import type { Project } from '@/lib/types';
+import { DEFAULT_SETTINGS, type Project } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 
@@ -23,9 +23,10 @@ export async function POST(req: Request) {
         topic,
         createdAt: now,
         updatedAt: now,
-        settings: { targetSeconds, kind: body.kind === 'story' ? 'story' : 'facts', stylePresetId, practice: body.practice === true },
+        settings: { ...DEFAULT_SETTINGS, targetSeconds, kind: body.kind === 'story' ? 'story' : 'facts', stylePresetId, practice: body.practice === true },
         characters: [],
-        shots: []
+        shots: [],
+        renders: []
     };
     await saveProject(project);
     await enqueue({ projectId: project.id, type: 'script', continueAfter: body.autoKeyframes !== false });

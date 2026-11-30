@@ -1,6 +1,6 @@
 import { WORDS_PER_SECOND } from './prompts';
 import { newId } from './storage';
-import { CAMERA_MOVES, type CameraMove, type Character, type FactClaim, type Shot } from './types';
+import { CAMERA_MOVES, SFX_NAMES, type CameraMove, type Character, type FactClaim, type SfxName, type Shot } from './types';
 
 export function wordCount(text: string): number {
     return text.trim().split(/\s+/).filter(Boolean).length;
@@ -87,7 +87,9 @@ export function normalizeScript(raw: unknown, topic: string): NormalizedScript {
             camera,
             durationSec: estimateDuration(narration),
             characterIds,
-            keyframes: []
+            keyframes: [],
+            clips: [],
+            sfx: SFX_NAMES.includes(str(o.sfx).toLowerCase() as SfxName) ? (str(o.sfx).toLowerCase() as SfxName) : 'none'
         });
     }
     if (shots.length === 0) throw new Error('The AI returned no usable shots. Try again, or try a different model.');
@@ -117,4 +119,21 @@ export function normalizeFactCheck(raw: unknown): FactClaim[] {
         claims.push({ claim, status, note: str(o.note) });
     }
     return claims;
+}
+
+/** Apply the fact-fix pass: replace the given lines (by index), ignoring anything malformed. Returns changed indexes. */
+export function applyFactFixes(shots: Shot[], raw: unknown): number[] {
+    const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+    const changed: number[] = [];
+    for (const l of Array.isArray(r.lines) ? r.lines : []) {
+        const o = (l ?? {}) as Record<string, unknown>;
+        const i = Number(o.index);
+        const text = str(o.narration);
+        if (!Number.isInteger(i) || !shots[i] || !text || text === shots[i].narration) continue;
+        if (wordCount(text) > wordCount(shots[i].narration) * 2 + 4) continue; // reject runaway rewrites
+        shots[i].narration = text;
+        shots[i].durationSec = estimateDuration(text);
+        changed.push(i);
+    }
+    return changed;
 }

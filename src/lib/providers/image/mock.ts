@@ -1,44 +1,48 @@
+import { encodePNG } from '../../media/encode';
 import type { ImageProvider, ImageRequest, ImageResult } from '../types';
 
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-
-function wrap(text: string, width: number, maxLines: number): string[] {
-    const lines: string[] = [];
-    let line = '';
-    for (const word of text.split(/\s+/)) {
-        if ((line + ' ' + word).trim().length > width) {
-            lines.push(line);
-            line = word;
-            if (lines.length === maxLines) break;
-        } else line = (line + ' ' + word).trim();
-    }
-    if (line && lines.length < maxLines) lines.push(line);
-    return lines;
+function hsl(h: number, s: number, l: number): [number, number, number] {
+    const a = s * Math.min(l, 1 - l);
+    const f = (n: number) => {
+        const k = (n + h / 30) % 12;
+        return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))));
+    };
+    return [f(0), f(8), f(4)];
 }
 
-/** Practice-mode images: a labelled gradient card (SVG), generated instantly with nothing installed. */
+/**
+ * Practice-mode images: a coloured "glowing orb" scene (PNG) generated instantly with nothing installed.
+ * Real PNGs (not SVG) so the practice video can be animated and assembled exactly like real images.
+ */
 export class MockImage implements ImageProvider {
     readonly name = 'mock';
     constructor(private delayMs = 0) {}
 
     async generate(req: ImageRequest): Promise<ImageResult> {
         if (this.delayMs) await new Promise((r) => setTimeout(r, this.delayMs));
+        const W = 540;
+        const H = 960;
         const hue = req.seed % 360;
-        const visual = req.prompt.split('. ')[0];
-        const text = wrap(visual, 30, 9)
-            .map((l, i) => `<tspan x="80" dy="${i === 0 ? 0 : 58}">${esc(l)}</tspan>`)
-            .join('');
-        const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1920" viewBox="0 0 1080 1920">
-<defs>
-<radialGradient id="g" cx="50%" cy="40%" r="75%"><stop offset="0" stop-color="hsl(${hue},70%,55%)"/><stop offset="1" stop-color="hsl(${(hue + 60) % 360},60%,10%)"/></radialGradient>
-</defs>
-<rect width="1080" height="1920" fill="url(#g)"/>
-<circle cx="540" cy="760" r="300" fill="hsla(${(hue + 180) % 360},80%,70%,0.25)"/>
-<circle cx="540" cy="760" r="180" fill="hsla(${hue},90%,85%,0.35)"/>
-<text x="80" y="160" font-family="sans-serif" font-size="56" font-weight="700" fill="#fff">${esc(req.label ?? 'Practice image')}</text>
-<text x="80" y="1260" font-family="sans-serif" font-size="44" fill="#fff" opacity="0.92">${text}</text>
-<text x="80" y="1840" font-family="sans-serif" font-size="36" fill="#fff" opacity="0.6">PRACTICE MODE · seed ${req.seed}</text>
-</svg>`;
-        return { data: Buffer.from(svg), ext: 'svg' };
+        const bgIn = hsl(hue, 0.7, 0.45);
+        const bgOut = hsl((hue + 60) % 360, 0.6, 0.06);
+        const orb = hsl((hue + 180) % 360, 0.8, 0.7);
+        // Orb position varies with the seed so variations look different.
+        const cx = W * (0.35 + ((req.seed >> 3) % 30) / 100);
+        const cy = H * (0.35 + ((req.seed >> 7) % 20) / 100);
+        const r = W * (0.22 + ((req.seed >> 11) % 10) / 100);
+        const px = new Uint8Array(W * H * 3);
+        for (let y = 0; y < H; y++) {
+            for (let x = 0; x < W; x++) {
+                const dBg = Math.min(1, Math.hypot(x - W / 2, y - H * 0.4) / (H * 0.7));
+                const d = Math.hypot(x - cx, y - cy) / r;
+                const glow = Math.max(0, 1 - d) ** 1.5 + 0.35 * Math.exp(-((d - 1) ** 2) * 8);
+                const i = (y * W + x) * 3;
+                for (let c = 0; c < 3; c++) {
+                    const bg = bgIn[c] * (1 - dBg) + bgOut[c] * dBg;
+                    px[i + c] = Math.min(255, bg * (1 - Math.min(1, glow)) + orb[c] * Math.min(1, glow));
+                }
+            }
+        }
+        return { data: encodePNG(W, H, px), ext: 'png' };
     }
 }

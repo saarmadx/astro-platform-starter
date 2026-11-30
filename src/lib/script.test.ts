@@ -91,11 +91,30 @@ describe('keyframePrompt', () => {
             camera: 'macro',
             durationSec: 2,
             characterIds: ['cell', 'missing'],
-            keyframes: []
+            keyframes: [],
+            clips: [],
+            sfx: 'none'
         });
         expect(prompt).toMatch(/^a blood cell squeezing through a capillary\. extreme macro close-up/);
         expect(prompt).toContain('Red cell: glossy red disc');
         expect(prompt).toContain('hyper-detailed realistic 3D render');
         expect(negative).toContain('watermark');
+    });
+});
+
+describe('applyFactFixes', () => {
+    it('replaces only valid lines and rejects runaway rewrites', async () => {
+        const { applyFactFixes } = await import('./script');
+        const shots = normalizeScript({ shots: [{ narration: 'Humans use 10% of the brain.', visual: 'a brain', camera: 'macro', characters: [] }, { narration: 'Neurons fire fast.', visual: 'x', camera: 'macro', characters: [] }] }, 't').shots;
+        const changed = applyFactFixes(shots, {
+            lines: [
+                { index: 0, narration: 'You use virtually all of your brain.' },
+                { index: 1, narration: 'word '.repeat(30) },
+                { index: 7, narration: 'nope' }
+            ]
+        });
+        expect(changed).toEqual([0]);
+        expect(shots[0].narration).toBe('You use virtually all of your brain.');
+        expect(shots[1].narration).toBe('Neurons fire fast.');
     });
 });

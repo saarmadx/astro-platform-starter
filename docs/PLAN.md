@@ -11,6 +11,7 @@ creator's characters, branding or videos.
 |---|---|---|
 | Where it runs | The owner's own Windows PC (Ryzen 7 5800X, RTX 4060 8 GB, 32 GB RAM) | Free to run; long jobs and local files are fine |
 | Cost goal | **$0 by default** — every step uses free, local, open-source tools | Owner's request |
+| Quality goal | **Defaults = best quality the PC can run**; faster draft settings are opt-in | Owner's request ("put every best stuff in it") |
 | Paid providers | Optional later (Claude, fal.ai/Kling, ElevenLabs) behind the same interfaces | Swap per step / per shot when a free result isn't good enough |
 | App | Next.js 16 + TypeScript + Tailwind, single user, no login | Owner's request |
 | Storage | Plain files in `./storage` (JSON per project + images/clips) | Simple, inspectable, no database to install |
@@ -21,12 +22,13 @@ creator's characters, branding or videos.
 
 | Step | Engine | Notes for 8 GB VRAM |
 |---|---|---|
-| Script + fact-check | **Ollama** with `qwen3:8b` | Fits in 8 GB; unloaded right after use (`keep_alive: 0`) so the GPU is free for images |
-| Images | **ComfyUI** (SDXL built in; FLUX schnell GGUF optional) | ~30–90 s per image |
-| Animation (Phase 2) | ComfyUI + **LTX-Video** (fast drafts) / **Wan 2.2 5B** (final, overnight) | ~480–720p then upscaled |
-| Voice (Phase 3) | **Kokoro TTS** + **Whisper** word timestamps | CPU-friendly |
-| Sound (Phase 3) | Local SFX library + optional Stable Audio Open | |
-| Assembly (Phase 3) | **FFmpeg** | |
+| Script + fact-check + auto-fix | **Ollama** with `qwen3:14b` (draft: 8b) | Partly offloaded to RAM; unloaded after use (`keep_alive: 0`) |
+| Images | **ComfyUI · FLUX.1 dev GGUF Q4** at 832×1472 (drafts: FLUX schnell / SDXL) | ~2–3 min per image |
+| Animation | **ComfyUI · Wan 2.2 TI2V 5B** at native 704×1280, 24 fps (drafts: 480p / LTX-Video); per-shot "camera move" fallback via FFmpeg | slow; overnight |
+| Voice | **Kokoro** fp32 in Node (`kokoro-js`), voice `af_heart`; one file per shot line | CPU |
+| Word timing | Estimated per line from word length (lines are 1.5–4 s, so error is small) | Whisper alignment is a possible upgrade |
+| Sound | SFX synthesized by FFmpeg (whoosh, impact, pop, riser, shimmer, heartbeat), user files override; music from `storage/music`, sidechain-ducked | |
+| Assembly | **FFmpeg**: per-shot segments (frame-exact), ASS word-highlight captions, loudnorm −14 LUFS, H.264 CRF 16, 1080×1920 24 fps | |
 
 ## Pipeline
 
@@ -57,10 +59,10 @@ Selected in `.env`; each project can also be forced into practice (mock) mode.
 - **Phase 1 (this build):** topic → script + shot list JSON (+ fact-check) → character references →
   keyframes on a shot board; regenerate image, add variations, pick best, edit a shot's visual
   prompt; job queue with live status; health check for Ollama/ComfyUI.
-- **Phase 2:** image-to-video via ComfyUI (LTX draft / Wan final), trim to shot length, per-shot
-  regenerate + variations, optional paid "redo with Kling" per shot.
-- **Phase 3:** Kokoro narration, Whisper word timing → shot timing, burned-in word-by-word captions,
-  SFX + music bed, FFmpeg assembly to 1080×1920 MP4.
+- **Phase 2 (done):** image-to-video via ComfyUI (Wan 2.2 / LTX), clips fitted to shot length (slowed ≤1.5× then
+  held), per-shot new clip / variations / pick / camera-move fallback, "Animate all".
+- **Phase 3 (done):** Kokoro narration per line → exact shot timing, burned-in word-by-word captions, SFX per shot
+  (chosen by the script AI, editable), optional ducked music, FFmpeg assembly to 1080×1920 MP4, render history.
 - **Phase 4:** style presets editor, cost/time tracking (incl. any paid calls), quality tweaks
   (upscaling, frame interpolation), better character consistency.
 

@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { getConfig } from './config';
-import type { Project } from './types';
+import { upgradeProject, type Project } from './types';
 
 /**
  * Process-wide lock, kept on globalThis because Next.js may load this module more than once
@@ -77,7 +77,8 @@ const projectFile = (id: string) => path.join('projects', id, 'project.json');
 
 export async function getProject(id: string): Promise<Project | null> {
     if (!/^[a-z0-9]+$/i.test(id)) return null;
-    return readJSON<Project | null>(projectFile(id), null);
+    const p = await readJSON<Project | null>(projectFile(id), null);
+    return p && upgradeProject(p);
 }
 
 export async function saveProject(project: Project): Promise<void> {

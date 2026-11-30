@@ -11,6 +11,9 @@ export class MockLLM implements LLMProvider {
     async generateJSON({ user, schema }: { system: string; user: string; schema: object }) {
         if (this.delayMs) await new Promise((r) => setTimeout(r, this.delayMs));
         const props = (schema as { properties?: Record<string, unknown> }).properties ?? {};
+        if ('lines' in props) {
+            return { lines: [] };
+        }
         if ('claims' in props) {
             return {
                 claims: [
@@ -48,6 +51,7 @@ export class MockLLM implements LLMProvider {
             narration,
             visual: `Placeholder visual ${i + 1} for "${topic}": the hero subject shown in detail, soft cinematic light, clean background`,
             camera,
+            sfx: ['impact', 'whoosh', 'none', 'pop', 'none', 'riser', 'whoosh', 'shimmer', 'none', 'heartbeat'][i % 10],
             characters: i % 3 === 0 ? ['hero-subject'] : []
         }));
         return {

@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import type { Character, Job, Project } from '@/lib/types';
+import { FinalVideoPanel } from './FinalVideoPanel';
 import { ShotCard } from './ShotCard';
 import { Btn, fileUrl, SmallBtn, type Act } from './ui';
 
@@ -11,7 +12,7 @@ type Data = { project: Project; jobs: Job[]; ahead: number };
 
 const isActive = (j: Job) => j.status === 'queued' || j.status === 'running';
 
-const JOB_LABEL: Record<Job['type'], string> = { script: 'Script', reference: 'Reference image', keyframe: 'Keyframe' };
+const JOB_LABEL: Record<Job['type'], string> = { script: 'Script', reference: 'Reference image', keyframe: 'Keyframe', clip: 'Clip', voice: 'Narration', render: 'Final video' };
 
 export function ProjectBoard({ id, styles }: { id: string; styles: { id: string; name: string }[] }) {
     const router = useRouter();
@@ -87,6 +88,19 @@ export function ProjectBoard({ id, styles }: { id: string; styles: { id: string;
                     <Btn onClick={() => confirm('Write a brand-new script? This replaces all shots and images.') && act({ action: 'regenerate-script' })}>New script</Btn>
                     {missing > 0 && !active && <Btn onClick={() => act({ action: 'generate-missing' })}>Render missing ({missing})</Btn>}
                     {project.shots.length > 0 && <Btn onClick={() => confirm(`Re-render all ${project.shots.length} keyframes?`) && act({ action: 'regenerate-all-keyframes' })}>Re-render all</Btn>}
+                    {project.shots.length > 0 && (
+                        <Btn
+                            onClick={() => {
+                                const todo = project.shots.filter((s) => s.keyframes.length && !s.clips.length).length;
+                                const engine = project.settings.motion;
+                                if (!todo) return act({ action: 'animate-all' });
+                                const warn = engine === 'ai' && !project.settings.practice ? `\n\nAI animation is slow on an 8 GB card (several minutes per shot) — good to leave running overnight.` : '';
+                                if (confirm(`Animate ${todo} shot(s) with ${engine === 'ai' ? 'AI video' : 'camera moves'}?${warn}`)) act({ action: 'animate-all' });
+                            }}
+                        >
+                            Animate all
+                        </Btn>
+                    )}
                     <Btn onClick={remove} danger>
                         Delete
                     </Btn>
@@ -123,7 +137,7 @@ export function ProjectBoard({ id, styles }: { id: string; styles: { id: string;
                             <div className="mb-2 flex items-baseline justify-between">
                                 <h2 className="text-sm font-semibold uppercase tracking-wide text-white/50">Narration</h2>
                                 <span className="text-xs text-white/40">
-                                    {project.shots.length} shots · ~{Math.round(totalSec)}s (estimated)
+                                    {project.shots.length} shots · ~{Math.round(totalSec)}s{project.shots.every((s) => s.voice) ? '' : ' (estimated)'}
                                 </span>
                             </div>
                             <p className="leading-relaxed text-white/85">{project.script.narration}</p>
@@ -152,6 +166,8 @@ export function ProjectBoard({ id, styles }: { id: string; styles: { id: string;
                         </div>
                     </section>
 
+                    <FinalVideoPanel project={project} jobs={jobs} act={act} />
+
                     {/* Characters */}
                     {project.characters.length > 0 && (
                         <section>
@@ -169,7 +185,7 @@ export function ProjectBoard({ id, styles }: { id: string; styles: { id: string;
                         <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-white/50">Shot board</h2>
                         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                             {project.shots.map((s, i) => (
-                                <ShotCard key={s.id} shot={s} index={i} characters={project.characters} jobs={jobs.filter((j) => j.targetId === s.id)} act={act} />
+                                <ShotCard key={s.id} shot={s} index={i} characters={project.characters} jobs={jobs.filter((j) => j.targetId === s.id)} act={act} defaultEngine={project.settings.motion} />
                             ))}
                         </div>
                     </section>

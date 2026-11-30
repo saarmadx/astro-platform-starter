@@ -37,3 +37,38 @@ export interface HealthStatus {
     ok: boolean;
     detail: string;
 }
+
+export interface VideoRequest {
+    /** Absolute path of the keyframe image (first frame). */
+    image: string;
+    /** Motion prompt: what moves and how the camera moves. */
+    prompt: string;
+    negative: string;
+    seconds: number;
+    seed: number;
+    camera: import('../types').CameraMove;
+}
+
+export interface VideoResult {
+    data: Buffer;
+    ext: string;
+    durationSec: number;
+}
+
+export interface VideoProvider {
+    readonly name: string;
+    animate(req: VideoRequest, onProgress?: (msg: string) => void): Promise<VideoResult>;
+}
+
+export interface SpeechResult {
+    /** Mono samples, -1..1, silence already trimmed. */
+    samples: Float32Array;
+    sampleRate: number;
+    /** Word timings if the engine provides them; otherwise they are estimated. */
+    words?: import('../types').Word[];
+}
+
+export interface TTSProvider {
+    readonly name: string;
+    speak(text: string, opts: { voice: string; speed: number }): Promise<SpeechResult>;
+}
