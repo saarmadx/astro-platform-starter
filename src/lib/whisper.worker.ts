@@ -9,6 +9,8 @@ type AsrFn = (audio: Float32Array, opts: Record<string, unknown>) => Promise<{ t
 
 let asr: AsrFn | null = null;
 let loadedModel = '';
+/** testing: let the large model run on the processor (slow) */
+let allowCpuLarge = false;
 
 const post = (msg: unknown) => (self as unknown as Worker).postMessage(msg);
 
@@ -30,7 +32,7 @@ async function load(model: string, precise: boolean) {
     const large = model.includes('large');
     // the large "best" model only runs well on a graphics card with half-precision support
     // (full precision is a 2.7 GB download that browsers can stall on)
-    if (large && !(useGpu && f16)) throw new Error('needs-f16');
+    if (large && !(useGpu && f16) && !allowCpuLarge) throw new Error('needs-f16');
     try {
         // graphics card: full-precision encoder; full-precision decoder too in the accurate modes
         // (the very large "best" model keeps a compressed decoder so it fits in memory)
@@ -228,7 +230,8 @@ function rmsDb(a: Float32Array) {
 }
 
 self.onmessage = async (e: MessageEvent) => {
-    const { id, audio, model, language, precise } = e.data as { id: number; audio: Float32Array; model: string; language: string; precise: boolean };
+    const { id, audio, model, language, precise, cpuLarge } = e.data as { id: number; audio: Float32Array; model: string; language: string; precise: boolean; cpuLarge?: boolean };
+    allowCpuLarge = !!cpuLarge;
     try {
         await load(model, precise);
         const englishOnly = model.endsWith('.en');
