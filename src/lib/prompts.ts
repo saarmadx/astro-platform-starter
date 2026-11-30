@@ -1,0 +1,127 @@
+import { getStylePreset } from './styles';
+import type { CameraMove, Character, Project, Shot, TopicKind } from './types';
+
+/** How each camera move translates into the framing of the FIRST frame of the shot. */
+export const CAMERA_FRAMING: Record<CameraMove, string> = {
+    'push-in': 'medium shot, subject centered, room to move closer',
+    'pull-out': 'tight close-up on the subject',
+    orbit: 'three-quarter view of the subject, dynamic angle',
+    macro: 'extreme macro close-up, tiny details filling the frame, very shallow depth of field',
+    cutaway: 'cross-section cutaway view revealing the inside, x-ray style transparency',
+    pan: 'wide establishing shot, subject slightly off-center',
+    tilt: 'low angle looking up at the subject',
+    tracking: 'side view of the subject in motion',
+    static: 'carefully composed hero shot'
+};
+
+export function keyframePrompt(project: Project, shot: Shot): { prompt: string; negative: string } {
+    const style = getStylePreset(project.settings.stylePresetId);
+    const chars = shot.characterIds
+        .map((id) => project.characters.find((c) => c.id === id))
+        .filter((c): c is Character => !!c)
+        .map((c) => `${c.name}: ${c.description}`);
+    const prompt = [shot.visual, CAMERA_FRAMING[shot.camera], ...chars, style.prompt].filter(Boolean).join('. ');
+    return { prompt, negative: style.negative };
+}
+
+export function referencePrompt(project: Project, character: Character): { prompt: string; negative: string } {
+    const style = getStylePreset(project.settings.stylePresetId);
+    return {
+        prompt: `Character / object reference sheet: ${character.name}, ${character.description}. Full view, centered, neutral pose, plain soft background. ${style.prompt}`,
+        negative: style.negative
+    };
+}
+
+// ---------- Script generation (LLM) ----------
+
+export const WORDS_PER_SECOND = 2.7;
+
+export function scriptSystemPrompt(): string {
+    return `You write narration and shot lists for viral vertical 3D-animated explainer Shorts.
+The visual style is realistic, highly detailed 3D renders with cinematic soft lighting, dramatic close-ups,
+macro shots and cutaway / x-ray views that show the inside of bodies and objects.
+The narration is ONE energetic narrator: short punchy sentences, vivid, often speaking to the viewer as "you".
+
+Rules:
+- The FIRST line is the hook and must land in under 2 seconds: a shocking question, a strange fact, or an "imagine you..." setup.
+- Then a fast, escalating, fact-driven story. Every line adds something new. No filler, no "in this video".
+- End with a twist or payoff line that makes people want to rewatch.
+- Split the narration into shots. Each shot covers 4 to 10 words of narration (about 1.5 to 4 seconds).
+  Reading the shots' narration in order must give exactly the full narration.
+- Each shot's "visual" describes ONE single frame concretely: the subject, materials, setting and lighting,
+  as a photoreal 3D render. No text, labels, captions or logos in the image. Never mention real creators or brands.
+- "camera" is one of: push-in, pull-out, orbit, macro, cutaway, pan, tilt, tracking, static.
+  Use macro and cutaway often, vary the moves, never the same move three times in a row.
+- "characters" lists recurring characters or objects that must look the same in every shot (a person, an animal,
+  an organ, a machine...). Give each a short kebab-case id, a name and a detailed visual description
+  (shape, colors, materials, age, clothing...). Shots reference them by id. Use 0 to 3 characters.
+- Output JSON only, matching the schema.`;
+}
+
+export function scriptUserPrompt(topic: string, targetSeconds: number, kind: TopicKind): string {
+    const words = Math.round(targetSeconds * WORDS_PER_SECOND);
+    const shots = Math.max(6, Math.round(targetSeconds / 3));
+    return `Topic: ${topic}
+Type: ${kind === 'facts' ? 'fact-based explainer — every fact must be true and verifiable' : 'fictional or narrative story'}
+Target length: ${targetSeconds} seconds, about ${words} words of narration, about ${shots} shots.`;
+}
+
+export const SCRIPT_SCHEMA = {
+    type: 'object',
+    properties: {
+        title: { type: 'string' },
+        narration: { type: 'string' },
+        characters: {
+            type: 'array',
+            items: {
+                type: 'object',
+                properties: { id: { type: 'string' }, name: { type: 'string' }, description: { type: 'string' } },
+                required: ['id', 'name', 'description']
+            }
+        },
+        shots: {
+            type: 'array',
+            items: {
+                type: 'object',
+                properties: {
+                    narration: { type: 'string' },
+                    visual: { type: 'string' },
+                    camera: { type: 'string', enum: ['push-in', 'pull-out', 'orbit', 'macro', 'cutaway', 'pan', 'tilt', 'tracking', 'static'] },
+                    characters: { type: 'array', items: { type: 'string' } }
+                },
+                required: ['narration', 'visual', 'camera', 'characters']
+            }
+        }
+    },
+    required: ['title', 'narration', 'characters', 'shots']
+} as const;
+
+export function factCheckSystemPrompt(): string {
+    return `You are a careful fact-checker for short educational videos.
+List every factual claim in the narration (numbers, comparisons, cause and effect, "did you know" facts).
+For each claim give a status:
+- "ok": well established and accurate as worded,
+- "uncertain": commonly repeated but disputed, exaggerated, imprecise, or you are not confident,
+- "false": wrong as worded.
+In "note", explain briefly and, if not ok, suggest a corrected wording. Be strict: when unsure, say "uncertain".
+Output JSON only, matching the schema.`;
+}
+
+export const FACT_CHECK_SCHEMA = {
+    type: 'object',
+    properties: {
+        claims: {
+            type: 'array',
+            items: {
+                type: 'object',
+                properties: {
+                    claim: { type: 'string' },
+                    status: { type: 'string', enum: ['ok', 'uncertain', 'false'] },
+                    note: { type: 'string' }
+                },
+                required: ['claim', 'status', 'note']
+            }
+        }
+    },
+    required: ['claims']
+} as const;
