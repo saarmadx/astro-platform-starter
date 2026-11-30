@@ -164,6 +164,8 @@ export type Project = {
         speedBoost?: boolean;
         /** optional: slow zoom on the face (eyes) when an awkward silence hits */
         faceZoom?: boolean;
+        /** names and special words to spell right in the captions (one per line or comma) */
+        vocab?: string;
         /** effects applied to every clip once they are found (from a template) */
         fx?: import('./presets').PresetFx;
     };

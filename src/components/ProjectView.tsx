@@ -27,7 +27,7 @@ type Props = {
     onOpenClip: (clipId: string) => void;
     onAttach: (f: File) => void;
     onRegenerate: (options: Project['options']) => void;
-    onRecaption: (scope: 'clips' | 'all') => void;
+    onRecaption: (scope: 'clips' | 'clips-best' | 'all') => void;
     onDelete: () => void;
     onChange: (p: Project) => void;
     onPaste: (answer: string) => Promise<void>;
@@ -155,6 +155,10 @@ export default function ProjectView({ project, video, progress, error, brand, on
                                 <button className="rounded-lg px-3 py-2 text-left hover:bg-white/10" disabled={clips.length === 0} onClick={() => { setRedoOpen(false); onRecaption('clips'); }}>
                                     <span className="block text-sm font-bold">⚡ Just the clips (fast)</span>
                                     <span className="block text-xs text-muted">Accurate captions for your clips only. Much faster on long videos.</span>
+                                </button>
+                                <button className="rounded-lg px-3 py-2 text-left hover:bg-white/10" disabled={clips.length === 0 || (project.options.asr ?? 'local') !== 'local'} onClick={() => { setRedoOpen(false); onRecaption('clips-best'); }} data-redo-best>
+                                    <span className="block text-sm font-bold">🎯 Best quality, just the clips</span>
+                                    <span className="block text-xs text-muted">The most accurate speech model (about 40% fewer mistakes than Accurate). Slower, and a ~1 GB download the first time.</span>
                                 </button>
                                 <button className="rounded-lg px-3 py-2 text-left hover:bg-white/10" onClick={() => { setRedoOpen(false); onRecaption('all'); }}>
                                     <span className="block text-sm font-bold">Whole video</span>

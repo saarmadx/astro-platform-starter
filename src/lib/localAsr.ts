@@ -28,8 +28,9 @@ export const LANGUAGES: { id: string; label: string }[] = [
 ];
 
 export function modelFor(language: string, quality: AsrQuality): string {
-    // "best": Whisper large-v3-turbo, the most accurate model that runs in a browser (needs a graphics card)
-    if (quality === 'best') return 'onnx-community/whisper-large-v3-turbo';
+    // "best": Whisper large-v3-turbo, the most accurate model that runs in a browser. This build of
+    // it can time single words (the plain build can't, so its captions were only roughly timed).
+    if (quality === 'best') return 'onnx-community/whisper-large-v3-turbo_timestamped';
     const size = quality === 'accurate' ? 'small' : quality === 'fastest' ? 'tiny' : 'base';
     return language === 'english' ? `Xenova/whisper-${size}.en` : `Xenova/whisper-${size}`;
 }
@@ -77,7 +78,7 @@ export function transcribeChunk(
     return new Promise((resolve, reject) => {
         // watchdog: if nothing happens for a long time (e.g. a model too big for this PC), give up
         let lastActivity = Date.now();
-        const limitMs = quality === 'best' ? 4 * 60_000 : 10 * 60_000;
+        const limitMs = 10 * 60_000; // a 30 s piece can take minutes for the big model on a slow processor
         const watchdog = setInterval(() => {
             if (Date.now() - lastActivity > limitMs) finish(new Error(STUCK));
         }, 5000);

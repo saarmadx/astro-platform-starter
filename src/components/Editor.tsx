@@ -18,6 +18,7 @@ import { renderClip } from '../lib/video';
 import { enqueueExport, useExportJobs } from '../lib/exportQueue';
 import { exportChecks } from '../lib/exportChecks';
 import { saveStylePrefs } from '../lib/stylePrefs';
+import { applyVocab, parseVocab } from '../lib/vocab';
 import { DEFAULT_EXPORT, loadExportPrefs, saveExportPrefs, type ExportPrefs } from '../lib/exportPrefs';
 import { applyFx, currentFx, loadPresets, savePresets, type Preset } from '../lib/presets';
 import { Segmented } from './Home';
@@ -1128,6 +1129,20 @@ function FixWords({ project, onChange }: { project: Project; onChange: (p: Proje
     const [hint, setHint] = useState('');
     const [answer, setAnswer] = useState('');
     const words = project.transcript?.words ?? [];
+    const [vocab, setVocab] = useState(project.options.vocab ?? '');
+
+    function fixNames() {
+        if (!project.transcript) return;
+        const r = applyVocab(project.transcript.words, parseVocab(vocab));
+        try {
+            localStorage.setItem('clipsmith.vocab', vocab);
+        } catch {
+            /* not important */
+        }
+        // kept with the project, so redoing the captions fixes them again
+        onChange({ ...project, options: { ...project.options, vocab }, transcript: { ...project.transcript, words: r.words } });
+        setMsg(r.fixed ? `Fixed ${r.fixed} place${r.fixed > 1 ? 's' : ''}.` : 'Nothing to fix: no caption sounds like these words, or they are already right.');
+    }
 
     function apply(pairs: { wrong: string; right: string }[]) {
         if (!project.transcript) return;
@@ -1146,6 +1161,14 @@ function FixWords({ project, onChange }: { project: Project; onChange: (p: Proje
         <div className="flex flex-col gap-2 rounded-xl bg-white/[0.04] p-3">
             <p className="text-sm font-semibold">Fix caption words</p>
             <p className="text-xs text-muted">Fix a misheard word or phrase everywhere in this video at once.</p>
+            <div className="flex flex-col gap-1.5 rounded-lg bg-white/[0.03] p-2" data-vocab-panel>
+                <span className="text-xs font-semibold">Names and words in this video</span>
+                <textarea className="input h-14 text-sm" value={vocab} onChange={(e) => setVocab(e.target.value)} placeholder="e.g. Burnt Peanut, Lambo, Los Santos" aria-label="Names and words" />
+                <div className="flex items-center gap-2">
+                    <button className="tl-btn" disabled={!parseVocab(vocab).length} onClick={fixNames}>Fix these names in the captions</button>
+                    <span className="text-xs text-muted">Words that sound like them get the right spelling, in every clip.</span>
+                </div>
+            </div>
             <div className="flex flex-wrap gap-2">
                 <input className="input min-w-0 flex-1 !py-1.5 text-sm" placeholder="Wrong, e.g. label key" value={find} onChange={(e) => setFind(e.target.value)} aria-label="Find" />
                 <input className="input min-w-0 flex-1 !py-1.5 text-sm" placeholder="Right, e.g. Lambo key" value={replace} onChange={(e) => setReplace(e.target.value)} aria-label="Replace with" />

@@ -1,7 +1,8 @@
 // "Words to know": names and special words the speech model can't know (a streamer's name,
 // "Lambo", "Los Santos"...). After the captions are made, words that sound and look like one of
 // them are replaced by the right spelling, keeping their timing.
-import type { Word } from './types';
+import type { Transcript, Word } from './types';
+import { segmentsFromWords } from './localAsr';
 
 const letters = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 
@@ -96,4 +97,12 @@ export function applyVocab(words: Word[], terms: string[]): { words: Word[]; fix
         if (!done) out.push(words[i++]);
     }
     return { words: out, fixed };
+}
+
+/** A transcript with the words to know spelled right (unchanged if there is nothing to fix). */
+export function fixTranscript(t: Transcript, vocabText: string | undefined): Transcript {
+    const terms = parseVocab(vocabText ?? '');
+    if (!terms.length) return t;
+    const r = applyVocab(t.words, terms);
+    return r.fixed ? { ...t, words: r.words, segments: segmentsFromWords(r.words) } : t;
 }

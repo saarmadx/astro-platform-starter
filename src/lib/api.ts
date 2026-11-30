@@ -166,8 +166,10 @@ export async function recaptionRanges(
     ranges: { start: number; end: number }[],
     language: string,
     onStatus: (label: string, ratio: number) => void,
-    isCancelled: () => boolean = () => false
+    isCancelled: () => boolean = () => false,
+    quality: 'accurate' | 'best' = 'accurate'
 ): Promise<Transcript> {
+    const name = quality === 'best' ? 'Best' : 'Accurate';
     const pieces = await extractAudioRanges(file, ranges, (r) => onStatus('Extracting audio of the clips', r * 0.1));
     const fresh: Word[] = [];
     const total = ranges.reduce((a, r) => a + r.end - r.start, 0);
@@ -175,10 +177,10 @@ export async function recaptionRanges(
     for (let i = 0; i < pieces.length; i++) {
         if (isCancelled()) throw new Error('cancelled');
         const len = ranges[i].end - ranges[i].start;
-        onStatus(`Making accurate captions for the clips: ${Math.round((done / total) * 100)}%${usingGpu === true ? ' · using your graphics card' : usingGpu === false ? ' · using your processor' : ''}`, 0.1 + (0.9 * done) / total);
+        onStatus(`Making ${name} captions for the clips: ${Math.round((done / total) * 100)}%${usingGpu === true ? ' · using your graphics card' : usingGpu === false ? ' · using your processor' : ''}`, 0.1 + (0.9 * done) / total);
         const audio = await decode16k(pieces[i].blob);
-        const words = await transcribeChunk(audio, pieces[i].offset, language, 'accurate', (loaded, tot) => {
-            if (tot > 0 && loaded < tot * 0.999) onStatus(`Downloading the Accurate speech model, first time only (${Math.round(loaded / 1048576)} of ${Math.round(tot / 1048576)} MB)`, 0.1);
+        const words = await transcribeChunk(audio, pieces[i].offset, language, quality, (loaded, tot) => {
+            if (tot > 0 && loaded < tot * 0.999) onStatus(`Downloading the ${name} speech model, first time only (${Math.round(loaded / 1048576)} of ${Math.round(tot / 1048576)} MB)`, 0.1);
         });
         fresh.push(...words.filter((w) => w.start >= ranges[i].start && w.start < ranges[i].end));
         done += len;

@@ -103,6 +103,23 @@ export default function Home({ projects, running, onCreate, onOpen, onOpenClip, 
     const [language, setLanguage] = useState('english');
     const [asrQuality, setAsrQuality] = useState<AsrQuality>('fast');
     const [speedBoost, setSpeedBoost] = useState(false);
+    // names and game words the speech model can't know (remembered between videos)
+    const [vocab, setVocabState] = useState('');
+    useEffect(() => {
+        try {
+            setVocabState(localStorage.getItem('clipsmith.vocab') ?? '');
+        } catch {
+            /* no storage */
+        }
+    }, []);
+    const setVocab = (v: string) => {
+        setVocabState(v);
+        try {
+            localStorage.setItem('clipsmith.vocab', v);
+        } catch {
+            /* not important */
+        }
+    };
     // optional face zoom on awkward silences, off unless you switch it on (remembered)
     const [faceZoom, setFaceZoomState] = useState(false);
     useEffect(() => {
@@ -196,7 +213,7 @@ export default function Home({ projects, running, onCreate, onOpen, onOpenClip, 
                     highlight: tpl.defaultHighlight,
                     keepShape: captionsOnly && keepShape,
                     preset,
-                    options: { minSeconds: len.min, maxSeconds: len.max, maxClips, topic, mode: modes[0], modes, picker, asr, language, asrQuality, captionsOnly, speedBoost: speedBoost && asr === 'local' && !captionsOnly, faceZoom: faceZoom && !captionsOnly }
+                    options: { minSeconds: len.min, maxSeconds: len.max, maxClips, topic, mode: modes[0], modes, picker, asr, language, asrQuality, captionsOnly, speedBoost: speedBoost && asr === 'local' && !captionsOnly, faceZoom: faceZoom && !captionsOnly, vocab: vocab.trim() || undefined }
                 }))
             );
             // a batch stays on this page: get ready for the next one
@@ -399,7 +416,7 @@ export default function Home({ projects, running, onCreate, onOpen, onOpenClip, 
                                             { id: 'fastest', label: 'Fastest' },
                                             { id: 'fast', label: 'Balanced' },
                                             { id: 'accurate', label: 'Accurate (recommended)' },
-                                            ...(gpu && f16 ? [{ id: 'best', label: 'Best (big download)' }] : [])
+                                            { id: 'best', label: gpu && f16 ? 'Best (most accurate)' : 'Best (most accurate, slow here)' }
                                         ]}
                                     />
                                 )}
@@ -412,9 +429,14 @@ export default function Home({ projects, running, onCreate, onOpen, onOpenClip, 
                                         </span>
                                     </label>
                                 )}
-                                {gpu === true && <p className="rounded-lg bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200">✓ Your computer can use its graphics card, so captions will be fast. “Accurate” is selected (about 250 MB, downloaded once).{f16 ? ' “Best” is a little more accurate but a ~1.4 GB download.' : ''}</p>}
+                                {gpu === true && <p className="rounded-lg bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200">✓ Your computer can use its graphics card, so captions will be fast. “Accurate” is selected (about 250 MB, downloaded once).{f16 ? ' “Best” makes about 40% fewer mistakes; ~1 GB download, once.' : ''}</p>}
                                 {gpu === false && <p className="rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-100">Your browser can’t use the graphics card here, so free captions run on the processor. “Accurate” is selected because it gives the best words and timing; it takes about as long as the video. Balanced or Fastest are quicker but less precise. Up-to-date Chrome or Edge can help.</p>}
-                                <p className="text-xs text-muted">Free captions run on your computer. The first time, the speech model downloads once (about 40 MB for Fastest, 250 MB for Accurate, ~1.4 GB for Best). You can fix any misheard words afterwards in the editor.</p>
+                                <p className="text-xs text-muted">Free captions run on your computer. The first time, the speech model downloads once (about 40 MB for Fastest, 250 MB for Accurate, ~1 GB for Best). “Best” makes about 40% fewer mistakes than Accurate{gpu && f16 ? '' : ' but takes about 3 times as long on this computer; tip: keep Accurate here and use “Redo captions → Best quality, just the clips” on the project page'}.</p>
+                                <label className="flex flex-col gap-1 text-xs">
+                                    <span className="font-semibold text-white">Names and words in this video (optional)</span>
+                                    <textarea className="input h-16 text-sm" value={vocab} onChange={(e) => setVocab(e.target.value)} placeholder="e.g. Burnt Peanut, Lambo, Los Santos, Kai Cenat" data-vocab />
+                                    <span className="text-muted">The speech model can’t know names and game words. Captions that sound like one of these get its right spelling. Remembered for next time.</span>
+                                </label>
                             </div>
                         </details>
                         <details className="text-sm">

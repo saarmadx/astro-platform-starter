@@ -7,6 +7,7 @@ import { analyseClip, closeVideo, detectFacecam, openVideo } from '../lib/faces'
 import { applyFx } from '../lib/presets';
 import { makeFaceZooms, withFaceZooms } from '../lib/facezoom';
 import { loadStylePrefs } from '../lib/stylePrefs';
+import { fixTranscript } from '../lib/vocab';
 import { cancelTranscription, cleanWords } from '../lib/localAsr';
 import { DEFAULT_BRAND, deleteProject, listProjects, loadBrand, saveBrand, saveProject } from '../lib/store';
 import type { Aspect, Brand, Clip, Project, StyleSettings } from '../lib/types';
@@ -177,7 +178,7 @@ export default function Studio() {
                     () => !live()
                 );
                 if (transcript.words.length === 0) throw new Error('No speech was found in this video. Check that the video language is set correctly.');
-                save({ transcript, partial: undefined });
+                save({ transcript: fixTranscript(transcript, o.vocab), partial: undefined });
             }
             if (o.captionsOnly) {
                 // captions only: one "clip" that is the whole video, opened straight in the editor
@@ -425,7 +426,7 @@ export default function Studio() {
     }
 
     /** new captions for an existing project (fixed timing, Accurate model); clips and edits stay */
-    async function recaption(id: string, scope: 'clips' | 'all' = 'all') {
+    async function recaption(id: string, scope: 'clips' | 'clips-best' | 'all' = 'all') {
         const p = projectsRef.current.find((x) => x.id === id);
         const vid = videosRef.current[id];
         if (!p || !vid) return;
@@ -434,11 +435,11 @@ export default function Studio() {
         try {
             const engine = { asr: p.options.asr ?? 'local', language: p.options.language ?? 'english', quality: (p.options.asr ?? 'local') === 'local' ? ('accurate' as const) : p.options.asrQuality ?? 'fast' };
             const transcript =
-                scope === 'clips' && p.transcript && p.clips.length
-                    ? await recaptionRanges(vid.file, p.transcript, clipRanges(p.clips, p.duration), engine.language, (label, r) => setStep(id, label, r))
+                scope !== 'all' && p.transcript && p.clips.length
+                    ? await recaptionRanges(vid.file, p.transcript, clipRanges(p.clips, p.duration), engine.language, (label, r) => setStep(id, label, r), undefined, scope === 'clips-best' && engine.asr === 'local' ? 'best' : 'accurate')
                     : await transcribeVideo(vid.file, p.duration, accessCode, (label, r) => setStep(id, label, r), engine);
             if (transcript.words.length === 0) throw new Error('No speech was found. Check that the video language is set correctly.');
-            patch(id, (cur) => ({ ...cur, transcript, captionShift: 0, partial: undefined, options: scope === 'all' ? { ...cur.options, asrQuality: engine.quality } : cur.options }));
+            patch(id, (cur) => ({ ...cur, transcript: fixTranscript(transcript, cur.options.vocab), captionShift: 0, partial: undefined, options: scope === 'all' ? { ...cur.options, asrQuality: engine.quality } : cur.options }));
         } catch (e) {
             const msg = e instanceof Error ? e.message : String(e);
             setErrors((er) => ({ ...er, [id]: `Redoing captions failed: ${msg}` }));
