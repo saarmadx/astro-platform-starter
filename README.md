@@ -87,6 +87,8 @@ Open **http://localhost:3000**. The **AI engines** box should show five green do
 1. **Type a topic** and pick a length, a type and a look. **Facts** videos are fact-checked, and wrong or doubtful lines are rewritten automatically; check the **Fact check** box anyway.
 2. StoryForge writes the script, draws each recurring character once, then draws one image per shot.
    On each shot card, use **New image** or **+2 images**, then click the thumbnail you like. **Edit** changes a shot's words, picture, camera move or sound effect.
+   The blue **Action** line says what moves in the clip (e.g. *"the man slowly bends his fingers until the knuckle cracks"*).
+   It's what the AI animator follows most. Keep it to one simple motion, and use **Save & re-animate** to try a new action on the same image.
 3. Click **Record narration**. Each shot now gets its exact spoken length (the ▶ button plays it).
 4. Click **Animate all** and leave it running, ideally overnight. If a clip glitches, use **New clip** or **+2 clips** on that shot.
    Choosing **Camera** instead of **AI** on a shot gives an instant smooth camera move over the image. That's a good fallback when a clip keeps glitching.

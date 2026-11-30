@@ -84,6 +84,7 @@ export function normalizeScript(raw: unknown, topic: string): NormalizedScript {
             id: newId(),
             narration,
             visual: visual || narration,
+            action: str(o.action) || str(o.motion),
             camera,
             durationSec: estimateDuration(narration),
             characterIds,

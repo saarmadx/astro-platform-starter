@@ -10,6 +10,7 @@ const shot = (narration: string, extra: Partial<Shot> = {}): Shot => ({
     id: Math.random().toString(36).slice(2),
     narration,
     visual: 'v',
+    action: '',
     camera: 'push-in',
     durationSec: 2,
     characterIds: [],

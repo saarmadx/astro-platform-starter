@@ -22,7 +22,7 @@ describe('normalizeScript', () => {
                 narration: 'ignored',
                 characters: [{ id: 'Hand Model', name: 'Hand', description: 'a realistic human hand' }, { name: '', description: '' }],
                 shots: [
-                    { narration: 'Crack!', visual: 'a knuckle', camera: 'Extreme Close-Up', characters: ['Hand Model', 'ghost'] },
+                    { narration: 'Crack!', visual: 'a knuckle', action: 'the finger bends and the joint pops', camera: 'Extreme Close-Up', characters: ['Hand Model', 'ghost'] },
                     { narration: 'Inside the joint', visual: 'x-ray joint', camera: 'X-Ray cutaway', characters: ['hand'] },
                     { narration: 'Bubbles pop', visual: 'bubbles', camera: 'zoom in', characters: [] },
                     { narration: '', visual: '' }
@@ -35,6 +35,8 @@ describe('normalizeScript', () => {
         expect(out.shots[0].characterIds).toEqual(['hand-model']);
         expect(out.shots[1].characterIds).toEqual(['hand-model']);
         expect(out.narration).toBe('Crack! Inside the joint Bubbles pop');
+        expect(out.shots[0].action).toBe('the finger bends and the joint pops');
+        expect(out.shots[1].action).toBe('');
     });
 
     it('throws a readable error when there are no shots', () => {
@@ -90,6 +92,7 @@ describe('keyframePrompt', () => {
             visual: 'a blood cell squeezing through a capillary',
             camera: 'macro',
             durationSec: 2,
+            action: 'the cell tumbles forward',
             characterIds: ['cell', 'missing'],
             keyframes: [],
             clips: [],
@@ -116,5 +119,16 @@ describe('applyFactFixes', () => {
         expect(changed).toEqual([0]);
         expect(shots[0].narration).toBe('You use virtually all of your brain.');
         expect(shots[1].narration).toBe('Neurons fire fast.');
+    });
+});
+
+describe('motionPrompt', () => {
+    it('puts the action first, then the scene and camera motion', async () => {
+        const { motionPrompt } = await import('./prompts');
+        const project = { settings: { stylePresetId: 'cinematic-3d' }, characters: [] } as unknown as Project;
+        const base = { id: 's', narration: '', visual: 'a hand on a table', camera: 'macro' as const, durationSec: 2, characterIds: [], keyframes: [], clips: [], sfx: 'none' as const };
+        const { prompt } = motionPrompt(project, { ...base, action: 'the fingers bend and the knuckle cracks' });
+        expect(prompt).toMatch(/^the fingers bend and the knuckle cracks\. a hand on a table\. slow macro push-in/);
+        expect(motionPrompt(project, { ...base, action: '' }).prompt).toMatch(/^a hand on a table\. slow macro/);
     });
 });

@@ -50,6 +50,7 @@ export class MockLLM implements LLMProvider {
         const shots = lines.slice(0, count).map(([narration, camera], i) => ({
             narration,
             visual: `Placeholder visual ${i + 1} for "${topic}": the hero subject shown in detail, soft cinematic light, clean background`,
+            action: 'the hero subject slowly turns and glows brighter as tiny particles drift around it',
             camera,
             sfx: ['impact', 'whoosh', 'none', 'pop', 'none', 'riser', 'whoosh', 'shimmer', 'none', 'heartbeat'][i % 10],
             characters: i % 3 === 0 ? ['hero-subject'] : []

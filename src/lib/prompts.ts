@@ -43,7 +43,8 @@ export const VIDEO_NEGATIVE =
 export function motionPrompt(project: Project, shot: Shot): { prompt: string; negative: string } {
     const style = getStylePreset(project.settings.stylePresetId);
     return {
-        prompt: `${shot.visual}. ${CAMERA_MOTION[shot.camera]}, smooth cinematic motion, realistic physics. ${style.prompt}`,
+        // Video models follow the action most closely when it comes first.
+        prompt: [shot.action, shot.visual, `${CAMERA_MOTION[shot.camera]}, smooth cinematic motion, realistic physics`, style.prompt].filter(Boolean).join('. '),
         negative: VIDEO_NEGATIVE
     };
 }
@@ -74,6 +75,11 @@ Rules:
   Reading the shots' narration in order must give exactly the full narration.
 - Each shot's "visual" describes ONE single frame concretely: the subject, materials, setting and lighting,
   as a photoreal 3D render. No text, labels, captions or logos in the image. Never mention real creators or brands.
+- Each shot's "action" describes what MOVES during the 2–5 second clip that starts from that frame, as one clear,
+  physical, continuous motion: who or what moves, how, and how fast. Example: "the man slowly bends his fingers until
+  the knuckle cracks, tiny gas bubbles burst inside the joint". Keep it simple — one main motion, no scene changes,
+  no new characters appearing, nothing that needs more than 5 seconds. Every shot needs some motion, even if subtle
+  (drifting particles, breathing, a slow turn).
 - "camera" is one of: push-in, pull-out, orbit, macro, cutaway, pan, tilt, tracking, static.
   Use macro and cutaway often, vary the moves, never the same move three times in a row.
 - "sfx" is one subtle sound effect for the cut into that shot: none, whoosh, impact, pop, riser, shimmer, heartbeat.
@@ -113,11 +119,12 @@ export const SCRIPT_SCHEMA = {
                 properties: {
                     narration: { type: 'string' },
                     visual: { type: 'string' },
+                    action: { type: 'string' },
                     camera: { type: 'string', enum: ['push-in', 'pull-out', 'orbit', 'macro', 'cutaway', 'pan', 'tilt', 'tracking', 'static'] },
                     sfx: { type: 'string', enum: ['none', 'whoosh', 'impact', 'pop', 'riser', 'shimmer', 'heartbeat'] },
                     characters: { type: 'array', items: { type: 'string' } }
                 },
-                required: ['narration', 'visual', 'camera', 'sfx', 'characters']
+                required: ['narration', 'visual', 'action', 'camera', 'sfx', 'characters']
             }
         }
     },

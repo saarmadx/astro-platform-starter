@@ -10,6 +10,7 @@ export function ShotCard({ shot, index, characters, jobs, act, defaultEngine }: 
     const [editing, setEditing] = useState(false);
     const [narration, setNarration] = useState(shot.narration);
     const [visual, setVisual] = useState(shot.visual);
+    const [action, setAction] = useState(shot.action);
     const [camera, setCamera] = useState(shot.camera);
     const [sfx, setSfx] = useState<SfxName>(shot.sfx);
     const [engine, setEngine] = useState<MotionEngine>(defaultEngine);
@@ -20,9 +21,10 @@ export function ShotCard({ shot, index, characters, jobs, act, defaultEngine }: 
         if (editing) return;
         setNarration(shot.narration);
         setVisual(shot.visual);
+        setAction(shot.action);
         setCamera(shot.camera);
         setSfx(shot.sfx);
-    }, [shot.narration, shot.visual, shot.camera, shot.sfx, editing]);
+    }, [shot.narration, shot.visual, shot.action, shot.camera, shot.sfx, editing]);
 
     const imgJobs = jobs.filter((j) => j.type === 'keyframe' && active(j));
     const clipJobs = jobs.filter((j) => j.type === 'clip' && active(j));
@@ -35,9 +37,10 @@ export function ShotCard({ shot, index, characters, jobs, act, defaultEngine }: 
     const names = shot.characterIds.map((id) => characters.find((c) => c.id === id)?.name).filter(Boolean);
     const voiceFresh = shot.voice && shot.voice.text === shot.narration;
 
-    async function save(rerender: boolean) {
-        await act({ action: 'update-shot', shotId: shot.id, narration, visual, camera, sfx });
-        if (rerender) await act({ action: 'regenerate-keyframe', shotId: shot.id });
+    async function save(then?: 'image' | 'clip') {
+        await act({ action: 'update-shot', shotId: shot.id, narration, visual, shotAction: action, camera, sfx });
+        if (then === 'image') await act({ action: 'regenerate-keyframe', shotId: shot.id });
+        if (then === 'clip') await act({ action: 'animate', shotId: shot.id, engine });
         setEditing(false);
     }
 
@@ -107,6 +110,16 @@ export function ShotCard({ shot, index, characters, jobs, act, defaultEngine }: 
                             Visual (what the image shows)
                             <textarea value={visual} onChange={(e) => setVisual(e.target.value)} rows={4} className="mt-1 w-full rounded border border-white/10 bg-black/40 p-2 text-xs text-white" />
                         </label>
+                        <label className="text-xs text-white/50">
+                            Action (what moves in the clip)
+                            <textarea
+                                value={action}
+                                onChange={(e) => setAction(e.target.value)}
+                                rows={3}
+                                placeholder="e.g. the woman turns her head toward the camera and smiles"
+                                className="mt-1 w-full rounded border border-white/10 bg-black/40 p-2 text-xs text-white"
+                            />
+                        </label>
                         <div className="grid grid-cols-2 gap-2">
                             <label className="text-xs text-white/50">
                                 Camera
@@ -126,8 +139,11 @@ export function ShotCard({ shot, index, characters, jobs, act, defaultEngine }: 
                             </label>
                         </div>
                         <div className="flex flex-wrap gap-2 text-xs">
-                            <SmallBtn onClick={() => save(true)}>Save &amp; re-render image</SmallBtn>
-                            <SmallBtn onClick={() => save(false)}>Save</SmallBtn>
+                            <SmallBtn onClick={() => save('image')}>Save &amp; new image</SmallBtn>
+                            <SmallBtn disabled={!still} onClick={() => save('clip')} title="Keep the image, make a new clip with this action">
+                                Save &amp; re-animate
+                            </SmallBtn>
+                            <SmallBtn onClick={() => save()}>Save</SmallBtn>
                             <SmallBtn onClick={() => setEditing(false)}>Cancel</SmallBtn>
                         </div>
                     </>
@@ -144,6 +160,11 @@ export function ShotCard({ shot, index, characters, jobs, act, defaultEngine }: 
                         <p className="line-clamp-3 text-xs text-white/45" title={shot.visual}>
                             {shot.visual}
                         </p>
+                        {shot.action && (
+                            <p className="line-clamp-2 text-xs text-sky-300/70" title={shot.action}>
+                                <span className="font-semibold">Action:</span> {shot.action}
+                            </p>
+                        )}
                         {names.length > 0 && <p className="text-[11px] text-white/35">With: {names.join(', ')}</p>}
                         {failed && <p className="text-xs text-red-300">Failed: {failed.error}</p>}
                         <div className="mt-auto space-y-2 pt-1 text-xs">

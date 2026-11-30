@@ -15,6 +15,7 @@ type Body = {
     assetId?: string;
     count?: number;
     visual?: string;
+    shotAction?: string;
     narration?: string;
     camera?: string;
     description?: string;
@@ -91,6 +92,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
                 const s = p.shots.find((x) => x.id === b.shotId);
                 if (!s) return;
                 if (typeof b.visual === 'string' && b.visual.trim()) s.visual = b.visual.trim().slice(0, 2000);
+                if (typeof b.shotAction === 'string') s.action = b.shotAction.trim().slice(0, 1000);
                 if (typeof b.narration === 'string' && b.narration.trim()) {
                     s.narration = b.narration.trim().slice(0, 500);
                     s.durationSec = estimateDuration(s.narration);

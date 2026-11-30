@@ -53,6 +53,8 @@ export interface Shot {
     id: string;
     narration: string;
     visual: string;
+    /** What moves in the shot (people, objects, liquids…) — drives the AI animation. */
+    action: string;
     camera: CameraMove;
     /** Estimated seconds on screen (from word count until real narration timing exists). */
     durationSec: number;
@@ -145,6 +147,7 @@ export function upgradeProject(p: Project): Project {
     p.renders ??= [];
     for (const s of p.shots) {
         s.clips ??= [];
+        s.action ??= '';
         s.sfx ??= 'none';
     }
     return p;
