@@ -73,7 +73,7 @@ async function transcribeLocally(
     };
     const STEP = 120;
     const PAD = 3; // each piece overlaps its neighbours by 3s so no word is cut in half at a boundary
-    const chunks = await extractAudioChunks(file, duration, (r) => onStatus('Extracting audio', r * 0.15), STEP, PAD);
+    const chunks = await extractAudioChunks(file, duration, (r) => onStatus('Extracting audio', r * 0.15), STEP, PAD, true);
     stopIfCancelled();
     const first = resume && resume.nextChunk < chunks.length ? resume.nextChunk : 0;
     const result: Transcript = {

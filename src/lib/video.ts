@@ -128,13 +128,19 @@ async function mountOn(i: number, file: File): Promise<{ ff: FFmpeg; input: stri
 
 export const CHUNK_SECONDS = 600;
 
+/** Audio for the speech model. The free (local) captions get lossless FLAC: squeezing the voice into a
+ *  tiny MP3 made the most accurate model drop punctuation and capitals and lose detail. The paid
+ *  service gets a small MP3 to upload. */
+const audioCodec = (lossless: boolean) => (lossless ? ['-c:a', 'flac'] : ['-b:a', '32k']);
+
 /** Extract small mono mp3 audio chunks for transcription (each `pad` seconds longer at both ends). */
 export async function extractAudioChunks(
     file: File,
     duration: number,
     onProgress: (ratio: number) => void,
     chunkSeconds = CHUNK_SECONDS,
-    pad = 0
+    pad = 0,
+    lossless = false
 ): Promise<{ offset: number; blob: Blob }[]> {
     const count = Math.max(1, Math.ceil(duration / chunkSeconds));
     const chunks: { offset: number; blob: Blob }[] = [];
@@ -143,12 +149,12 @@ export async function extractAudioChunks(
         const offset = Math.max(0, i * chunkSeconds - pad);
         const len = chunkSeconds + pad + (i * chunkSeconds - offset);
         progressListener = () => onProgress((i + (pool[0]?.progress ?? 0)) / count);
-        const out = `/chunk_${i}.mp3`;
-        const code = await ff.exec(['-ss', String(offset), '-t', String(len), '-i', input, '-vn', '-ac', '1', '-ar', '16000', '-b:a', '32k', '-y', out]);
+        const out = `/chunk_${i}.${lossless ? 'flac' : 'mp3'}`;
+        const code = await ff.exec(['-ss', String(offset), '-t', String(len), '-i', input, '-vn', '-ac', '1', '-ar', '16000', ...audioCodec(lossless), '-y', out]);
         if (code !== 0) throw new Error('Could not read the audio track. Is this a valid video file?');
         const data = await ff.readFile(out);
         await ff.deleteFile(out);
-        chunks.push({ offset, blob: new Blob([data as Uint8Array], { type: 'audio/mpeg' }) });
+        chunks.push({ offset, blob: new Blob([data as Uint8Array], { type: lossless ? 'audio/flac' : 'audio/mpeg' }) });
     }
     progressListener = null;
     onProgress(1);
@@ -162,12 +168,12 @@ export async function extractAudioRanges(file: File, ranges: { start: number; en
         const { ff, input } = await mountOn(0, file);
         const r = ranges[i];
         onProgress(i / ranges.length);
-        const path = `/range_${i}.mp3`;
-        const code = await ff.exec(['-ss', String(r.start), '-t', String(r.end - r.start), '-i', input, '-vn', '-ac', '1', '-ar', '16000', '-b:a', '32k', '-y', path]);
+        const path = `/range_${i}.flac`;
+        const code = await ff.exec(['-ss', String(r.start), '-t', String(r.end - r.start), '-i', input, '-vn', '-ac', '1', '-ar', '16000', ...audioCodec(true), '-y', path]);
         if (code !== 0) throw new Error('Could not read the audio track. Is this a valid video file?');
         const data = await ff.readFile(path);
         await ff.deleteFile(path);
-        out.push({ offset: r.start, blob: new Blob([data as Uint8Array], { type: 'audio/mpeg' }) });
+        out.push({ offset: r.start, blob: new Blob([data as Uint8Array], { type: 'audio/flac' }) });
     }
     onProgress(1);
     return out;
