@@ -29,11 +29,17 @@ export function getVideoProvider(engine: MotionEngine, practice: boolean): Video
     return new ComfyUIVideo(cfg.comfyui.url, cfg.video);
 }
 
-export function getTTS(practice: boolean): TTSProvider {
+/**
+ * The Kokoro voice runs on the CPU and needs no extra install, so even practice mode uses the real voice.
+ * Only TTS_PROVIDER=mock gives practice beeps.
+ */
+export function getTTS(): TTSProvider {
     const cfg = getConfig();
-    if (practice || cfg.tts.provider === 'mock') return new MockTTS();
+    if (cfg.tts.provider === 'mock') return new MockTTS();
     return new KokoroTTS(cfg.tts);
 }
+
+export { MockTTS };
 
 /** Before running the LLM, ask ComfyUI to release the GPU (both won't fit in 8 GB together). */
 export async function freeImageGPU(): Promise<void> {

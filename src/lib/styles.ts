@@ -22,6 +22,13 @@ export const STYLE_PRESETS: StylePreset[] = [
         negative: BASE_NEGATIVE
     },
     {
+        id: 'story-characters',
+        name: 'Story 3D (characters)',
+        description: 'Stories with people: stylized-realistic 3D characters like a high-end animated film, soft skin, detailed hair and fabric.',
+        prompt: 'stylized realistic 3D animated film still, high-end CGI character render, expressive lifelike face, soft subsurface scattering skin, detailed individual hair strands, detailed fabric with visible weave, cinematic soft lighting with cool blue fill and warm key light, shallow depth of field, clean composition, emotional storytelling moment, vertical composition',
+        negative: BASE_NEGATIVE + ', uncanny, plastic skin, doll, mannequin, bad eyes, cross-eyed, asymmetrical eyes, extra fingers, mutated hands, photo, photograph'
+    },
+    {
         id: 'inside-the-body',
         name: 'Inside the Body',
         description: 'Anatomy and medical topics: translucent tissue, glowing x-ray cutaways, warm interior light.',

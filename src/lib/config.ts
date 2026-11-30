@@ -18,6 +18,10 @@ export function getConfig() {
             sdxlCheckpoint: env.COMFYUI_SDXL_CHECKPOINT || 'sd_xl_base_1.0.safetensors',
             fluxUnet: env.COMFYUI_FLUX_UNET || 'flux1-dev-Q4_K_S.gguf',
             fluxSteps: Number(env.COMFYUI_FLUX_STEPS || 24),
+            /** Same character in every shot: 'kontext' redraws shots from the character's reference picture. */
+            characterConsistency: (env.CHARACTER_CONSISTENCY || 'kontext') as 'kontext' | 'off',
+            kontextUnet: env.COMFYUI_KONTEXT_UNET || 'flux1-kontext-dev-Q4_K_S.gguf',
+            kontextSteps: Number(env.COMFYUI_KONTEXT_STEPS || 24),
             fluxClipT5: env.COMFYUI_FLUX_T5 || 't5xxl_fp8_e4m3fn.safetensors',
             fluxClipL: env.COMFYUI_FLUX_CLIP_L || 'clip_l.safetensors',
             fluxVae: env.COMFYUI_FLUX_VAE || 'ae.safetensors',

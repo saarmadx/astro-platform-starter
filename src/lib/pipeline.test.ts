@@ -11,6 +11,7 @@ beforeAll(async () => {
     process.env.STORAGE_DIR = dir;
     process.env.LLM_PROVIDER = 'mock';
     process.env.IMAGE_PROVIDER = 'mock';
+    process.env.TTS_PROVIDER = 'mock';
     process.env.MOCK_DELAY_MS = '0';
 });
 afterAll(() => rm(dir, { recursive: true, force: true }));

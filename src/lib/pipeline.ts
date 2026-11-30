@@ -4,7 +4,7 @@ import { getConfig } from './config';
 import { assembleVideo } from './media/assemble';
 import { encodeWAV } from './media/encode';
 import { factCheckSystemPrompt, factFixSystemPrompt, factFixUserPrompt, FACT_CHECK_SCHEMA, FACT_FIX_SCHEMA, keyframePrompt, motionPrompt, referencePrompt, scriptSystemPrompt, scriptUserPrompt, SCRIPT_SCHEMA } from './prompts';
-import { freeImageGPU, getImageProvider, getLLM, getTTS, getVideoProvider } from './providers';
+import { freeImageGPU, getImageProvider, getLLM, getTTS, getVideoProvider, MockTTS } from './providers';
 import { estimateWordTimings } from './timeline';
 import { enqueue, isCancelled, updateJob, type NewJob } from './queue';
 import { applyFactFixes, normalizeFactCheck, normalizeScript } from './script';
@@ -114,7 +114,8 @@ async function runKeyframe(job: Job): Promise<void> {
     await updateJob(job.id, { message: `Rendering shot ${index + 1} (${images.name})…` });
     const img = await images.generate({ prompt, negative, width, height, seed, referenceImages, label: `Shot ${index + 1} · ${shot.camera}` });
     if (await isCancelled(job.id)) throw new CancelledError();
-    const asset: Asset = { id: newId(), path: await saveImage(project.id, img.data, img.ext), provider: images.name, seed, prompt, createdAt: new Date().toISOString() };
+    const provider = img.engine === 'kontext' ? `${images.name}+kontext` : images.name;
+    const asset: Asset = { id: newId(), path: await saveImage(project.id, img.data, img.ext), provider, seed, prompt, createdAt: new Date().toISOString() };
     await updateProject(project.id, (p) => {
         const s = p.shots.find((x) => x.id === shot.id);
         if (!s) return;
@@ -171,20 +172,32 @@ async function runClip(job: Job): Promise<void> {
 async function ensureVoices(job: Job): Promise<void> {
     const project = await requireProject(job.projectId);
     const { voice, voiceSpeed, practice } = project.settings;
-    const stale = project.shots.filter((s) => s.narration.trim() && (!s.voice || s.voice.text !== s.narration || s.voice.voiceId !== voice || s.voice.speed !== voiceSpeed));
+    let tts = getTTS();
+    const wanted = tts.name;
+    const stale = project.shots.filter(
+        (s) => s.narration.trim() && (!s.voice || s.voice.text !== s.narration || s.voice.voiceId !== voice || s.voice.speed !== voiceSpeed || (s.voice.engine ?? wanted) !== wanted)
+    );
     if (!stale.length) return;
-    const tts = getTTS(practice);
     for (const [n, shot] of stale.entries()) {
         if (await isCancelled(job.id)) throw new CancelledError();
-        await updateJob(job.id, { message: `Recording narration ${n + 1}/${stale.length} (${tts.name}${n === 0 && tts.name === 'kokoro' ? ', first run downloads the voice' : ''})…` });
-        const speech = await tts.speak(shot.narration, { voice, speed: voiceSpeed });
+        await updateJob(job.id, { message: `Recording narration ${n + 1}/${stale.length} (${tts.name}${n === 0 && tts.name === 'kokoro' ? ' — the first time, the voice model downloads; this can take a few minutes' : ''})…` });
+        let speech;
+        try {
+            speech = await tts.speak(shot.narration, { voice, speed: voiceSpeed });
+        } catch (err) {
+            // In practice mode, keep going with beeps rather than failing the whole video.
+            if (!practice || tts instanceof MockTTS) throw err;
+            console.warn('[storyforge] voice failed, using practice beeps:', (err as Error).message);
+            tts = new MockTTS();
+            speech = await tts.speak(shot.narration, { voice, speed: voiceSpeed });
+        }
         const durationSec = speech.samples.length / speech.sampleRate;
         const rel = await saveFile(project.id, 'audio', encodeWAV(speech.samples, speech.sampleRate), 'wav');
         const words = speech.words ?? estimateWordTimings(shot.narration, durationSec);
         await updateProject(project.id, (p) => {
             const s = p.shots.find((x) => x.id === shot.id);
             if (!s) return;
-            s.voice = { path: rel, durationSec: Math.round(durationSec * 1000) / 1000, words, text: shot.narration, voiceId: voice, speed: voiceSpeed };
+            s.voice = { path: rel, durationSec: Math.round(durationSec * 1000) / 1000, words, text: shot.narration, voiceId: voice, speed: voiceSpeed, engine: tts.name };
             // Real timing replaces the word-count estimate.
             s.durationSec = Math.round(durationSec * 10) / 10;
         });

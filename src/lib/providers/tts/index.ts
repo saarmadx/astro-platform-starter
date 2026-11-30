@@ -1,4 +1,5 @@
-import type { Config } from '../../config';
+import path from 'node:path';
+import { getConfig, type Config } from '../../config';
 import { trimSilence } from '../../media/encode';
 import { WORDS_PER_SECOND } from '../../prompts';
 import type { HealthStatus, SpeechResult, TTSProvider } from '../types';
@@ -29,6 +30,9 @@ export class KokoroTTS implements TTSProvider {
 
     private load(): Promise<KokoroInstance> {
         g.__storyforgeKokoro ??= (async () => {
+            // Keep the downloaded voice model in storage/cache so reinstalling packages doesn't re-download it.
+            const { env } = await import('@huggingface/transformers');
+            env.cacheDir = path.join(getConfig().storageDir, 'cache', 'models');
             const { KokoroTTS: K } = await import('kokoro-js');
             return (await K.from_pretrained(this.cfg.kokoroModel, { dtype: this.cfg.kokoroDtype, device: 'cpu' })) as unknown as KokoroInstance;
         })().catch((err) => {

@@ -60,7 +60,15 @@ export function NewProjectForm({ styles }: { styles: StyleOption[] }) {
                 </label>
                 <label className="text-sm">
                     <span className="mb-1 block text-white/60">Type</span>
-                    <select value={kind} onChange={(e) => setKind(e.target.value as 'facts' | 'story')} className="w-full rounded-lg border border-white/10 bg-black/40 p-2">
+                    <select
+                        value={kind}
+                        onChange={(e) => {
+                            const k = e.target.value as 'facts' | 'story';
+                            setKind(k);
+                            // Stories are usually about people: switch to the character look (you can still change it).
+                            if (k === 'story' && styles.some((x) => x.id === 'story-characters')) setStyle('story-characters');
+                            if (k === 'facts' && stylePresetId === 'story-characters') setStyle(styles[0]?.id);
+                        }} className="w-full rounded-lg border border-white/10 bg-black/40 p-2">
                         <option value="facts">Facts (fact-checked)</option>
                         <option value="story">Story / fiction</option>
                     </select>

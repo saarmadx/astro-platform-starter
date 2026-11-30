@@ -25,6 +25,7 @@ creator's characters, branding or videos.
 | Script + fact-check + auto-fix | **Ollama** with `qwen3:14b` (draft: 8b) | Partly offloaded to RAM; unloaded after use (`keep_alive: 0`) |
 | Images | **ComfyUI · FLUX.1 dev GGUF Q4** at 832×1472 (drafts: FLUX schnell / SDXL) | ~2–3 min per image |
 | Animation | **ComfyUI · Wan 2.2 TI2V 5B** at native 704×1280, 24 fps (drafts: 480p / LTX-Video); per-shot "camera move" fallback via FFmpeg | slow; overnight |
+| Character consistency | **FLUX.1 Kontext dev GGUF**: shots with a character are redrawn from its reference picture (up to 2 refs via chained ReferenceLatent); falls back to text-only if the model is missing | |
 | Voice | **Kokoro** fp32 in Node (`kokoro-js`), voice `af_heart`; one file per shot line | CPU |
 | Word timing | Estimated per line from word length (lines are 1.5–4 s, so error is small) | Whisper alignment is a possible upgrade |
 | Sound | SFX synthesized by FFmpeg (whoosh, impact, pop, riser, shimmer, heartbeat), user files override; music from `storage/music`, sidechain-ducked | |

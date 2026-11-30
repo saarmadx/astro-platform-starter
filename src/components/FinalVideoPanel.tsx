@@ -23,7 +23,8 @@ export function FinalVideoPanel({ project, jobs, act }: { project: Project; jobs
     const voicing = jobs.some((j) => j.type === 'voice' && (j.status === 'queued' || j.status === 'running'));
     const latest = project.renders.at(-1);
     const withClips = project.shots.filter((x) => x.selectedClipId).length;
-    const withVoice = project.shots.filter((x) => x.voice && x.voice.text === x.narration && x.voice.voiceId === s.voice && x.voice.speed === s.voiceSpeed).length;
+    const withVoice = project.shots.filter((x) => x.voice && x.voice.text === x.narration && x.voice.voiceId === s.voice && x.voice.speed === s.voiceSpeed && x.voice.engine !== 'mock').length;
+    const beeps = project.shots.filter((x) => x.voice?.engine === 'mock').length;
     const total = project.shots.length;
 
     const set = (patch: Record<string, unknown>) => act({ action: 'update-settings', ...patch });
@@ -98,6 +99,12 @@ export function FinalVideoPanel({ project, jobs, act }: { project: Project; jobs
                         {rendering ? 'Making video…' : latest ? 'Make video again' : 'Make final video'}
                     </button>
                 </div>
+                {beeps > 0 && (
+                    <p className="text-xs text-amber-300/80">
+                        {beeps} line(s) have beeps instead of a voice because the voice model couldn&apos;t load (it downloads ~330 MB the first time — check your internet). Click
+                        &quot;Record narration&quot; to try again.
+                    </p>
+                )}
                 <p className="text-xs text-white/35">
                     Tip: record the narration before animating — each shot then gets its exact length, so AI clips are made at the right duration.
                 </p>

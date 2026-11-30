@@ -73,12 +73,17 @@ Rules:
 - End with a twist or payoff line that makes people want to rewatch.
 - Split the narration into shots. Each shot covers 4 to 10 words of narration (about 1.5 to 4 seconds).
   Reading the shots' narration in order must give exactly the full narration.
+- The pictures must SHOW what the narration says. If the line says "she looked into the mirror", the shot shows her
+  looking into the mirror; if it says "your heart pumps faster", we see the heart pumping faster.
 - Each shot's "visual" describes ONE single frame concretely: the subject, materials, setting and lighting,
   as a photoreal 3D render. No text, labels, captions or logos in the image. Never mention real creators or brands.
 - Each shot's "action" describes what MOVES during the 2–5 second clip that starts from that frame, as one clear,
-  physical, continuous motion: who or what moves, how, and how fast. Example: "the man slowly bends his fingers until
+  physical, continuous motion that acts out that shot's narration line: who or what moves, how, and how fast.
+  People and animals should really move when the story calls for it: walking toward the camera, turning around,
+  reaching for something, blinking, breathing, their expression changing (fear, surprise, a smile). Example: "the man slowly bends his fingers until
   the knuckle cracks, tiny gas bubbles burst inside the joint". Keep it simple — one main motion, no scene changes,
-  no new characters appearing, nothing that needs more than 5 seconds. Every shot needs some motion, even if subtle
+  no new characters appearing, nothing that needs more than 5 seconds. Describe people's motion precisely
+  ("she slowly turns her head to the left and her eyes widen in fear"), not vaguely ("she reacts"). Every shot needs some motion, even if subtle
   (drifting particles, breathing, a slow turn).
 - "camera" is one of: push-in, pull-out, orbit, macro, cutaway, pan, tilt, tracking, static.
   Use macro and cutaway often, vary the moves, never the same move three times in a row.
@@ -88,6 +93,8 @@ Rules:
 - "characters" lists recurring characters or objects that must look the same in every shot (a person, an animal,
   an organ, a machine...). Give each a short kebab-case id, a name and a detailed visual description
   (shape, colors, materials, age, clothing...). Shots reference them by id. Use 0 to 3 characters.
+  For people, describe them so they can be redrawn identically: age, skin tone, face shape, eye color, hairstyle and
+  hair color, exact clothing with colors and patterns. Every shot where a character is visible must list its id.
 - Output JSON only, matching the schema.`;
 }
 

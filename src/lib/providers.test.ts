@@ -62,7 +62,7 @@ describe('ComfyUIImage', () => {
         });
         const cfg = { ...getConfig().comfyui, url, workflow: 'sdxl' };
         const img = await new ComfyUIImage(cfg, 5).generate({ prompt: 'a cat', negative: 'text', width: 768, height: 1344, seed: 7 });
-        expect(img).toEqual({ data: Buffer.from('PNGDATA'), ext: 'png' });
+        expect(img).toMatchObject({ data: Buffer.from('PNGDATA'), ext: 'png', engine: 'sdxl' });
         const nodes = Object.values(queued!.prompt);
         expect(nodes.find((n) => n.class_type === 'KSampler')!.inputs.seed).toBe(7);
         expect(nodes.find((n) => n.class_type === 'EmptyLatentImage')!.inputs).toMatchObject({ width: 768, height: 1344 });
@@ -108,5 +108,64 @@ describe('ComfyUIVideo', () => {
         expect(nodes.find((n) => n.class_type === 'LoadImage')!.inputs.image).toBe('storyforge_key.png');
         expect(nodes.find((n) => n.class_type === 'Wan22ImageToVideoLatent')!.inputs).toMatchObject({ length: 65, width: cfg.width, height: cfg.height });
         expect(nodes.find((n) => n.class_type === 'CreateVideo')!.inputs.fps).toBe(24);
+    });
+});
+
+describe('ComfyUIImage character consistency (FLUX Kontext)', () => {
+    async function refFile() {
+        const { mkdtemp, writeFile } = await import('node:fs/promises');
+        const os = await import('node:os');
+        const path = await import('node:path');
+        const dir = await mkdtemp(path.join(os.tmpdir(), 'sfk-'));
+        const f = path.join(dir, 'girl.png');
+        await writeFile(f, 'PNG');
+        return f;
+    }
+    const finished = (id: string) => JSON.stringify({ [id]: { outputs: { '99': { images: [{ filename: 'k.png', subfolder: '', type: 'output' }] } }, status: { status_str: 'success', completed: true } } });
+
+    it('sends the reference picture through ReferenceLatent and asks to keep the character', async () => {
+        const ref = await refFile();
+        let queued: { prompt: Record<string, { class_type: string; inputs: Record<string, unknown> }> } | undefined;
+        const url = await fake((req, body, res) => {
+            if (req.url === '/upload/image') return res.end(JSON.stringify({ name: 'storyforge_girl.png', subfolder: '' }));
+            if (req.url === '/prompt') {
+                queued = JSON.parse(body);
+                return res.end(JSON.stringify({ prompt_id: 'k1' }));
+            }
+            if (req.url === '/history/k1') return res.end(finished('k1'));
+            return res.end(Buffer.from('IMG'));
+        });
+        const cfg = { ...getConfig().comfyui, url, workflow: 'flux-dev-gguf', characterConsistency: 'kontext' as const };
+        const out = await new ComfyUIImage(cfg, 5).generate({ prompt: 'she looks into the mirror', negative: '', width: 832, height: 1472, seed: 9, referenceImages: [ref] });
+        expect(out.engine).toBe('kontext');
+        const nodes = Object.values(queued!.prompt);
+        expect(nodes.find((n) => n.class_type === 'LoadImage')!.inputs.image).toBe('storyforge_girl.png');
+        expect(nodes.some((n) => n.class_type === 'ReferenceLatent')).toBe(true);
+        expect(nodes.find((n) => n.class_type === 'UnetLoaderGGUF')!.inputs.unet_name).toBe(cfg.kontextUnet);
+        expect(String(nodes.find((n) => n.class_type === 'CLIPTextEncode')!.inputs.text)).toMatch(/^Keep this exact same character.*New shot: she looks into the mirror$/);
+    });
+
+    it('falls back to the normal workflow when the Kontext model is missing', async () => {
+        const ref = await refFile();
+        const sent: string[] = [];
+        const url = await fake((req, body, res) => {
+            if (req.url === '/upload/image') return res.end(JSON.stringify({ name: 'r.png', subfolder: '' }));
+            if (req.url === '/prompt') {
+                const p = JSON.parse(body).prompt as Record<string, { class_type: string; inputs: Record<string, unknown> }>;
+                const unet = Object.values(p).find((n) => n.class_type === 'UnetLoaderGGUF')!.inputs.unet_name as string;
+                sent.push(unet);
+                if (unet.includes('kontext')) {
+                    res.statusCode = 400;
+                    return res.end(JSON.stringify({ error: { message: 'Prompt outputs failed validation' }, node_errors: { '1': { class_type: 'UnetLoaderGGUF', errors: [{ message: 'Value not in list' }] } } }));
+                }
+                return res.end(JSON.stringify({ prompt_id: 'n1' }));
+            }
+            if (req.url === '/history/n1') return res.end(finished('n1'));
+            return res.end(Buffer.from('IMG'));
+        });
+        const cfg = { ...getConfig().comfyui, url, workflow: 'flux-dev-gguf', characterConsistency: 'kontext' as const };
+        const out = await new ComfyUIImage(cfg, 5).generate({ prompt: 'p', negative: '', width: 8, height: 8, seed: 1, referenceImages: [ref] });
+        expect(out.engine).toBe('flux-dev-gguf');
+        expect(sent).toEqual([cfg.kontextUnet, cfg.fluxUnet]);
     });
 });

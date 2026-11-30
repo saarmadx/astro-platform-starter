@@ -1,7 +1,8 @@
 import type { NextConfig } from 'next';
 
 const nextConfig: NextConfig = {
-    // StoryForge runs locally; generated files live in ./storage and are served by /api/files.
+    // The Kokoro voice runs on ONNX Runtime, a native add-on: load these from node_modules instead of bundling them.
+    serverExternalPackages: ['kokoro-js', '@huggingface/transformers', 'onnxruntime-node', 'onnxruntime-common', 'sharp', 'phonemizer']
 };
 
 export default nextConfig;

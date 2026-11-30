@@ -39,6 +39,8 @@ export interface Voice {
     text: string;
     voiceId: string;
     speed: number;
+    /** Engine that recorded it ('kokoro' or 'mock' beeps) — beeps get re-recorded once the real voice works. */
+    engine?: string;
 }
 
 export interface Character {

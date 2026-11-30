@@ -13,7 +13,7 @@ import type { Config } from '../../config';
  */
 export type Workflow = Record<string, { class_type: string; inputs: Record<string, unknown>; _meta?: unknown }>;
 
-export const TOKENS = ['__PROMPT__', '__NEGATIVE__', '__SEED__', '__WIDTH__', '__HEIGHT__', '__REF_IMAGE__', '__IMAGE__', '__FRAMES__', '__FPS__'] as const;
+export const TOKENS = ['__PROMPT__', '__NEGATIVE__', '__SEED__', '__WIDTH__', '__HEIGHT__', '__REF_IMAGE__', '__REF_IMAGE_2__', '__IMAGE__', '__FRAMES__', '__FPS__'] as const;
 export type TokenValues = Partial<Record<(typeof TOKENS)[number], string | number>>;
 
 /** Deep-replace tokens. A value that is exactly a token takes the token's type (number stays number). */
@@ -121,6 +121,53 @@ function fluxDevGGUF(cfg: Config['comfyui']): Workflow {
         '9': { class_type: 'VAEDecode', inputs: { samples: ['8', 0], vae: ['3', 0] } },
         '10': { class_type: 'SaveImage', inputs: { filename_prefix: 'storyforge', images: ['9', 0] } }
     };
+}
+
+/**
+ * FLUX.1 Kontext dev (GGUF): draws a NEW shot while keeping the character(s) from 1–2 reference pictures
+ * (same face, hair, clothes). Core ComfyUI nodes + the "ComfyUI-GGUF" add-on. References come in as
+ * __REF_IMAGE__ and __REF_IMAGE_2__.
+ */
+export function fluxKontextGGUF(cfg: Config['comfyui'], refCount: number): Workflow {
+    const wf: Workflow = {
+        '1': { class_type: 'UnetLoaderGGUF', inputs: { unet_name: cfg.kontextUnet } },
+        '2': { class_type: 'DualCLIPLoader', inputs: { clip_name1: cfg.fluxClipT5, clip_name2: cfg.fluxClipL, type: 'flux' } },
+        '3': { class_type: 'VAELoader', inputs: { vae_name: cfg.fluxVae } },
+        '4': { class_type: 'CLIPTextEncode', inputs: { text: '__PROMPT__', clip: ['2', 0] } }
+    };
+    let cond: [string, number] = ['4', 0];
+    for (let i = 0; i < Math.min(2, Math.max(1, refCount)); i++) {
+        const token = i === 0 ? '__REF_IMAGE__' : '__REF_IMAGE_2__';
+        const n = 10 + i * 10;
+        wf[String(n)] = { class_type: 'LoadImage', inputs: { image: token } };
+        wf[String(n + 1)] = { class_type: 'FluxKontextImageScale', inputs: { image: [String(n), 0] } };
+        wf[String(n + 2)] = { class_type: 'VAEEncode', inputs: { pixels: [String(n + 1), 0], vae: ['3', 0] } };
+        wf[String(n + 3)] = { class_type: 'ReferenceLatent', inputs: { conditioning: cond, latent: [String(n + 2), 0] } };
+        cond = [String(n + 3), 0];
+    }
+    Object.assign(wf, {
+        '5': { class_type: 'FluxGuidance', inputs: { conditioning: cond, guidance: 2.5 } },
+        '6': { class_type: 'ConditioningZeroOut', inputs: { conditioning: ['4', 0] } },
+        '7': { class_type: 'EmptySD3LatentImage', inputs: { width: '__WIDTH__', height: '__HEIGHT__', batch_size: 1 } },
+        '8': {
+            class_type: 'KSampler',
+            inputs: {
+                seed: '__SEED__',
+                steps: cfg.kontextSteps,
+                cfg: 1,
+                sampler_name: 'euler',
+                scheduler: 'simple',
+                denoise: 1,
+                model: ['1', 0],
+                positive: ['5', 0],
+                negative: ['6', 0],
+                latent_image: ['7', 0]
+            }
+        },
+        '9': { class_type: 'VAEDecode', inputs: { samples: ['8', 0], vae: ['3', 0] } },
+        '99': { class_type: 'SaveImage', inputs: { filename_prefix: 'storyforge', images: ['9', 0] } }
+    });
+    return wf;
 }
 
 export async function loadWorkflow(cfg: Config['comfyui']): Promise<Workflow> {

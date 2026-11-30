@@ -10,6 +10,7 @@ cinematic lighting, macro close-ups, x-ray cutaways, an energetic narrator, word
 | Characters & keyframe images | **ComfyUI · FLUX.1 dev** | ~2–3 min per image |
 | Animation | **ComfyUI · Wan 2.2 (720p)** | ~10–30 min per clip, so run it overnight |
 | Narration | **Kokoro** (top-rated voice "Heart") | seconds |
+| Same character in every shot | **ComfyUI · FLUX Kontext** | ~2–3 min per image |
 | Sound effects, music, captions, final 1080×1920 MP4 | **FFmpeg** | ~1–3 min |
 
 Times are rough estimates for an RTX 4060 8 GB. Every slow step has a faster "draft" option in `.env.local`.
@@ -44,7 +45,8 @@ winget install --id Gyan.FFmpeg -e
    ```
 
 **Try it right away:** run `npm run dev`, open **http://localhost:3000**, tick **Practice mode** and create a video.
-Practice mode makes a complete video with placeholder images and beeps instead of a voice, so you can learn the buttons before the AI is installed.
+Practice mode makes a complete video with placeholder images but the **real narrator voice**, so you can learn the buttons before the image and video AI is installed.
+The first narration downloads the voice model (~330 MB), so give it a few minutes.
 Press `Ctrl+C` in PowerShell to stop the app.
 
 ### 4. Ollama (writes the script)
@@ -65,7 +67,12 @@ Press `Ctrl+C` in PowerShell to stop the app.
    | `t5xxl_fp8_e4m3fn.safetensors` and `clip_l.safetensors` | https://huggingface.co/comfyanonymous/flux_text_encoders | `clip` |
    | `ae.safetensors` | https://huggingface.co/black-forest-labs/FLUX.1-dev (free Hugging Face account; accept the license) | `vae` |
 
-   **Animation (Wan 2.2 5B):**
+   **Same character in every shot (FLUX Kontext), about 7 GB:**
+   | File | From | Put in |
+   |---|---|---|
+   | `flux1-kontext-dev-Q4_K_S.gguf` | https://huggingface.co/QuantStack/FLUX.1-Kontext-dev-GGUF | `unet` |
+
+      **Animation (Wan 2.2 5B):**
    | File | From | Put in |
    |---|---|---|
    | `wan2.2_ti2v_5B_fp16.safetensors` | https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged (folder `split_files/diffusion_models`) | `diffusion_models` |
@@ -84,7 +91,8 @@ Open **http://localhost:3000**. The **AI engines** box should show five green do
 ---
 
 ## Making a video
-1. **Type a topic** and pick a length, a type and a look. **Facts** videos are fact-checked, and wrong or doubtful lines are rewritten automatically; check the **Fact check** box anyway.
+1. **Type a topic** and pick a length, a type and a look. For stories with people, choose **Story / fiction**: the look switches to **Story 3D (characters)**.
+   Each recurring character is drawn once as a reference picture, and every shot they appear in is redrawn from that picture (FLUX Kontext), so they keep the same face, hair and clothes. **Facts** videos are fact-checked, and wrong or doubtful lines are rewritten automatically; check the **Fact check** box anyway.
 2. StoryForge writes the script, draws each recurring character once, then draws one image per shot.
    On each shot card, use **New image** or **+2 images**, then click the thumbnail you like. **Edit** changes a shot's words, picture, camera move or sound effect.
    The blue **Action** line says what moves in the clip (e.g. *"the man slowly bends his fingers until the knuckle cracks"*).

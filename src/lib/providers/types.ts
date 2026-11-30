@@ -25,6 +25,8 @@ export interface ImageResult {
     data: Buffer;
     /** File extension without the dot, e.g. "png". */
     ext: string;
+    /** Which workflow actually drew it (e.g. "kontext" when the character reference was used). */
+    engine?: string;
 }
 
 export interface ImageProvider {
