@@ -179,6 +179,16 @@ export function cleanWords(input: Word[]): Word[] {
         .map((w) => ({ ...w, end: Math.max(w.end, w.start + 0.05) }))
         .sort((a, b) => a.start - b.start);
 
+    // the model splits hyphenated words into pieces that start with a dash ("up -guards"):
+    // join them back into one word ("up-guards"), keeping the first piece's start
+    const joined: Word[] = [];
+    for (const w of words) {
+        const prev = joined[joined.length - 1];
+        if (prev && /^-\S/.test(w.text.trim()) && w.start - prev.end < 0.6) joined[joined.length - 1] = { ...prev, text: prev.text.trimEnd() + w.text.trim(), end: Math.max(prev.end, w.end) };
+        else joined.push(w);
+    }
+    words = joined;
+
     // collapse repeated phrases of 1 to 8 words occurring 3+ times in a row
     for (let n = 1; n <= 8; n++) {
         const out: Word[] = [];
