@@ -100,3 +100,13 @@ export function autoTeaser(clip: Clip, events: AudioEvent[], words: { start: num
     if (w && end - w.start >= 1) start = w.start;
     return { start, end };
 }
+
+/** An opening of about `len` seconds starting at t, kept inside the part (no cut-out footage in it). */
+export function teaserAt(clip: Clip, t: number, len: number): { start: number; end: number } {
+    const segs = keptSegments(clip);
+    const seg = segs.find((s) => t >= s.start && t < s.end) ?? segs.find((s) => s.start > t) ?? segs[segs.length - 1];
+    let start = Math.max(seg.start, Math.min(t, seg.end - 1));
+    const end = Math.min(seg.end, start + len);
+    if (end - start < 1) start = Math.max(seg.start, end - 1);
+    return { start, end };
+}

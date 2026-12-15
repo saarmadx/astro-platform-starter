@@ -290,7 +290,9 @@ self.onmessage = async (e: MessageEvent) => {
                     if (st - prev >= 2.5) gaps.push([Math.max(0, prev - 0.2), Math.min(len, st + 0.2)]);
                     prev = Math.max(prev, c.timestamp[1] ?? st);
                 }
-                for (const [ga, gb] of gaps) {
+                // at most 4 second listens per piece, the longest gaps first (keeps it quick in long quiet stretches)
+                gaps.sort((x, y) => y[1] - y[0] - (x[1] - x[0]));
+                for (const [ga, gb] of gaps.slice(0, 4)) {
                     const sub = piece.subarray(Math.floor(ga * SR), Math.floor(gb * SR));
                     if (sub.length < SR * 1.5 || rmsDb(sub) < -50) continue;
                     const extra = await listen(sub);
@@ -300,7 +302,8 @@ self.onmessage = async (e: MessageEvent) => {
                         // keep only what falls in the gap (the edges belong to the words around it)
                         if (st < ga + 0.15 && ga > 0) continue;
                         if (st > gb - 0.1 && gb < len) continue;
-                        found.push({ text: c.text, timestamp: [st, c.timestamp[1] == null ? null : Math.min(len, c.timestamp[1] + ga)] });
+                        // a found word must end inside the gap, before the next real word
+                        found.push({ text: c.text, timestamp: [st, c.timestamp[1] == null ? null : Math.min(len, gb, c.timestamp[1] + ga)] });
                     }
                 }
                 found.sort((x, y) => x.timestamp[0] - y.timestamp[0]);

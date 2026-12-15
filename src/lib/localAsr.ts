@@ -204,7 +204,8 @@ export function cleanWords(input: Word[]): Word[] {
             // almost no time, or the same phrase looping on and on.
             const run = words.slice(i, i + reps * n);
             const perWord = (run[run.length - 1]?.end - run[0]?.start) / Math.max(1, run.length);
-            const glitch = reps >= 3 && (STOCK_LOOP.test(phrase) || perWord < 0.12 || reps * n >= 16 || (n >= 3 && reps >= 4));
+            // single words chanted ("no no no no") and short two-word chants ("let's go" x4) are kept
+            const glitch = reps >= 3 && (STOCK_LOOP.test(phrase) || perWord < 0.12 || reps * n >= 16 || n >= 3 || (n === 2 && reps >= 5));
             if (glitch) {
                 out.push(...words.slice(i, i + 2 * n)); // keep two copies, like natural speech
                 i += reps * n;

@@ -716,7 +716,7 @@ function audioCommand(o: RenderOptions, input: string, out: string, sfxFiles: { 
 // and the frame rate setting, so two at once would spoil each other
 let renderChain: Promise<unknown> = Promise.resolve();
 export function renderClip(o: RenderOptions): Promise<Blob> {
-    const run = renderChain.then(() => (teaserLength(o.clip) ? renderWithTeaser(o) : renderClipNow(o)));
+    const run = renderChain.then(async () => (teaserLength(o.clip) && (await hasAudio(o.file)) ? renderWithTeaser(o) : renderClipNow(o)));
     renderChain = run.catch(() => undefined);
     return run;
 }
@@ -750,7 +750,7 @@ async function renderWithTeaser(o: RenderOptions): Promise<Blob> {
     const teaserLen = teaserLength(o.clip);
     const share = Math.min(0.3, teaserLen / (teaserLen + outputDuration(o.clip)) + 0.05);
     const report = o.onProgress;
-    const sound = await hasAudio(o.file);
+    const sound = true; // only used for videos with sound (see renderClip): both pieces then have a sound track
     // no progress bar in the opening (it would fill up in two seconds)
     const teaser = await renderClipNow({ ...o, clip: teaserClip(o.clip, sound), style: { ...o.style, progressBar: false }, onProgress: (r) => report(r * share) });
     const main = await renderClipNow({ ...o, onProgress: (r) => report(share + r * (1 - share) * 0.97) });

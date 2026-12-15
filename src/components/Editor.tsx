@@ -4,7 +4,7 @@ import { projectEvents } from '../lib/audio';
 import { bleepSpans } from '../lib/censor';
 import { buildSrt, displayWords, groupWords } from '../lib/captions';
 import { drawScene, drawVideoLayer, roundRect, sourcePointAt, stickerBox, wrap } from '../lib/draw';
-import { allSfx, autoReplay, autoSfx, autoShakes, autoTeaser, cutTimes, PIP_DEFAULT, replayLength, teaserLength } from '../lib/fx';
+import { allSfx, autoReplay, autoSfx, autoShakes, autoTeaser, cutTimes, PIP_DEFAULT, replayLength, teaserAt, teaserLength } from '../lib/fx';
 import { playSfx, SFX_KINDS } from '../lib/sfx';
 import { analyseClip, closeVideo, detectFacecam, openVideo } from '../lib/faces';
 import { makeFaceZooms, withFaceZooms } from '../lib/facezoom';
@@ -851,10 +851,10 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
                                                 Opens with {timecode(Math.max(0, toOutputClamped(clip, clip.teaser.start)))}–{timecode(toOutputClamped(clip, clip.teaser.end))} of the clip ({teaserLength(clip).toFixed(1)}s). Press play from the start to see it.
                                             </p>
                                             <Field label={`Length: ${teaserLength(clip).toFixed(1)}s`}>
-                                                <input type="range" min={1} max={4} step={0.1} value={teaserLength(clip)} onChange={(e) => setClip({ teaser: { start: clip.teaser!.start, end: Math.min(clip.end, clip.teaser!.start + +e.target.value) } })} className="w-full accent-[var(--color-accent)]" />
+                                                <input type="range" min={1} max={4} step={0.1} value={teaserLength(clip)} onChange={(e) => setClip({ teaser: teaserAt(clip, clip.teaser!.start, +e.target.value) })} className="w-full accent-[var(--color-accent)]" />
                                             </Field>
                                             <div className="flex flex-wrap gap-2">
-                                                <button className="tl-btn" onClick={() => editClip({ teaser: { start: Math.max(clip.start, Math.min(time, clip.end - 1)), end: Math.min(clip.end, Math.max(clip.start, time) + teaserLength(clip)) } })}>Start it at the playhead</button>
+                                                <button className="tl-btn" onClick={() => editClip({ teaser: teaserAt(clip, time, teaserLength(clip)) })}>Start it at the playhead</button>
                                                 <button className="tl-btn" onClick={() => editClip({ teaser: autoTeaser(clip, events, words) })}>Pick the best moment again</button>
                                             </div>
                                         </>
@@ -1127,7 +1127,7 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
                                     {rendering !== null ? `Rendering… ${Math.round(rendering * 100)}%` : myActive ? `Waiting in queue (${ahead} ahead)…` : 'Export MP4'}
                                 </button>
                                 {myActive && <p className="text-xs text-muted">You can keep editing or open other clips while it renders. The file downloads when it’s done.</p>}
-                                <button className="btn-ghost" onClick={() => saveBlob(new Blob([buildSrt(words, clip, style, project.speakers)], { type: 'text/plain' }), `${safeName(clip.title)}.srt`)}>
+                                <button className="btn-ghost" onClick={() => saveBlob(new Blob([buildSrt(words, clip, style, project.speakers, teaserLength(clip))], { type: 'text/plain' }), `${safeName(clip.title)}.srt`)}>
                                     Download captions (.srt)
                                 </button>
                                 <button className="btn-ghost" onClick={() => saveBlob(new Blob([transcriptText(words, clip)], { type: 'text/plain' }), `${safeName(clip.title)} transcript.txt`)}>

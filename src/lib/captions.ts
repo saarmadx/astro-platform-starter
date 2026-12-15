@@ -241,8 +241,9 @@ function srtTime(t: number) {
     return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')},${String(ms).padStart(3, '0')}`;
 }
 
-export function buildSrt(words: Word[], clip: Clip, style: StyleSettings, speakers?: { t: number; speaker: number }[]): string {
+export function buildSrt(words: Word[], clip: Clip, style: StyleSettings, speakers?: { t: number; speaker: number }[], shift = 0): string {
     const groups = groupWords(displayWords(words, clip, style, speakers, true), perLine(style));
     const times = groupTimes(groups);
-    return groups.map((g, i) => `${i + 1}\n${srtTime(times[i].start)} --> ${srtTime(times[i].end)}\n${g.map((w) => w.text).join(' ')}\n`).join('\n');
+    // shift: seconds of hook-first opening in front of the clip in the exported video
+    return groups.map((g, i) => `${i + 1}\n${srtTime(times[i].start + shift)} --> ${srtTime(times[i].end + shift)}\n${g.map((w) => w.text).join(' ')}\n`).join('\n');
 }

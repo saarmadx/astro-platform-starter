@@ -154,8 +154,8 @@ export default function Home({ projects, running, onCreate, onOpen, onOpenClip, 
             const half = !!a?.features.has('shader-f16');
             setGpu(!!a);
             setF16(half);
-            // "Best" is a big download, so it is never the default; "Accurate" is a good balance
-            // "Accurate" gives by far the best words and timing, so it's the default everywhere
+            // "Accurate" is the default for the whole video; with a capable graphics card the clips
+            // themselves are redone with "Best" (the user can switch that off)
             setAsrQuality('accurate');
             if (!polishTouched.current) setPolishBest(!!a && half);
         });
@@ -438,7 +438,7 @@ export default function Home({ projects, running, onCreate, onOpen, onOpenClip, 
                                         <input type="checkbox" className="mt-0.5 accent-[var(--color-accent)]" checked={polishBest} onChange={(e) => { polishTouched.current = true; setPolishBest(e.target.checked); }} data-polish-best />
                                         <span>
                                             <b className="text-white">🎯 Best captions for the clips (most accurate)</b>
-                                            <span className="block text-muted">After the clips are found, their captions are made again with the Best model: about a third fewer mistakes in loud game audio. {gpu && f16 ? 'Quick on your graphics card.' : 'On this computer it runs on the processor, so it adds roughly 3 minutes per minute of clips.'}</span>
+                                            <span className="block text-muted">After the clips are found, their captions are made again with the Best model: about a third fewer mistakes in loud game audio. The model is a ~1 GB download the first time. {gpu && f16 ? 'Quick on your graphics card.' : 'On this computer it runs on the processor, so it adds roughly 3 minutes per minute of clips.'}</span>
                                         </span>
                                     </label>
                                 )}

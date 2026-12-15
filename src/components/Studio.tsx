@@ -259,8 +259,12 @@ export default function Studio() {
         await reframe(p, url);
         const local = (p.options.asr ?? 'local') === 'local' && !p.options.captionsOnly;
         // the clips get the most accurate captions (Best) if asked; else Speed boost's Accurate pass
-        if (local && p.options.polishBest && p.options.asrQuality !== 'best') await recaption(p.id, 'clips-best');
-        else if (local && p.options.speedBoost) await recaption(p.id, 'clips');
+        let polished = false;
+        if (local && p.options.polishBest && p.options.asrQuality !== 'best') polished = await recaption(p.id, 'clips-best');
+        // Best couldn't run (e.g. the download failed): Speed boost still gives the clips Accurate captions
+        if (!polished && local && p.options.speedBoost) {
+            if (await recaption(p.id, 'clips')) setErrors((er) => ({ ...er, [p.id]: '' }));
+        }
         if (p.options.faceZoom) await faceZoomAll(p.id, url);
     }
 
@@ -429,10 +433,11 @@ export default function Studio() {
     }
 
     /** new captions for an existing project (fixed timing, Accurate model); clips and edits stay */
-    async function recaption(id: string, scope: 'clips' | 'clips-best' | 'all' = 'all') {
+    /** Returns whether it worked. */
+    async function recaption(id: string, scope: 'clips' | 'clips-best' | 'all' = 'all'): Promise<boolean> {
         const p = projectsRef.current.find((x) => x.id === id);
         const vid = videosRef.current[id];
-        if (!p || !vid) return;
+        if (!p || !vid) return false;
         setErrors((e) => ({ ...e, [id]: '' }));
         setStep(id, 'Redoing captions', 0.02);
         try {
@@ -443,9 +448,11 @@ export default function Studio() {
                     : await transcribeVideo(vid.file, p.duration, accessCode, (label, r) => setStep(id, label, r), engine);
             if (transcript.words.length === 0) throw new Error('No speech was found. Check that the video language is set correctly.');
             patch(id, (cur) => ({ ...cur, transcript: fixTranscript(transcript, cur.options.vocab), captionShift: 0, partial: undefined, options: scope === 'all' ? { ...cur.options, asrQuality: engine.quality } : cur.options }));
+            return true;
         } catch (e) {
             const msg = e instanceof Error ? e.message : String(e);
             setErrors((er) => ({ ...er, [id]: `Redoing captions failed: ${msg}` }));
+            return false;
         } finally {
             setProgress((pr) => {
                 const n = { ...pr };
