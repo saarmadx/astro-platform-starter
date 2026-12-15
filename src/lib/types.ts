@@ -132,6 +132,10 @@ export type StyleSettings = {
     sfxVolume?: number;
     /** which captions to show when a clip has a translation */
     captionLang?: 'original' | 'translated' | 'both';
+    /** caption size, 1 = the style's normal size */
+    captionScale?: number;
+    /** move captions up (-) or down (+), as a fraction of the video height */
+    captionOffset?: number;
     /** where face zooms aim when picked by hand (fractions of the source frame) */
     faceAim?: { x: number; y: number };
 };
@@ -167,6 +171,8 @@ export type Project = {
         speedBoost?: boolean;
         /** optional: slow zoom on the face (eyes) when an awkward silence hits */
         faceZoom?: boolean;
+        /** after the clips are found, redo their captions with the most accurate model */
+        polishBest?: boolean;
         /** names and special words to spell right in the captions (one per line or comma) */
         vocab?: string;
         /** effects applied to every clip once they are found (from a template) */

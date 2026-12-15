@@ -704,6 +704,12 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
                                     <Field label="Position">
                                         <Segmented value={style.position} onChange={(v) => setStyle({ position: v as CaptionPosition })} items={[{ id: 'top', label: 'Top' }, { id: 'middle', label: 'Middle' }, { id: 'bottom', label: 'Bottom' }]} />
                                     </Field>
+                                    <Field label={`Caption size: ${Math.round((style.captionScale ?? 1) * 100)}%`}>
+                                        <input type="range" min={0.6} max={1.4} step={0.05} value={style.captionScale ?? 1} onChange={(e) => setStyle({ captionScale: +e.target.value })} className="w-full accent-[var(--color-accent)]" aria-label="Caption size" />
+                                    </Field>
+                                    <Field label={`Fine position: ${(style.captionOffset ?? 0) === 0 ? 'centre' : (style.captionOffset ?? 0) < 0 ? `${Math.round(-(style.captionOffset ?? 0) * 100)}% higher` : `${Math.round((style.captionOffset ?? 0) * 100)}% lower`}`}>
+                                        <input type="range" min={-0.2} max={0.2} step={0.01} value={style.captionOffset ?? 0} onChange={(e) => setStyle({ captionOffset: +e.target.value })} className="w-full accent-[var(--color-accent)]" aria-label="Move captions up or down" />
+                                    </Field>
                                     <Field label={getTemplate(style.template).perLine ? `Words on screen: ${perLine(style)} (set by this style)` : `Words on screen: ${style.wordsPerLine}`}>
                                         <input type="range" min={1} max={6} value={style.wordsPerLine} onChange={(e) => setStyle({ wordsPerLine: +e.target.value })} className="w-full accent-[var(--color-accent)]" />
                                     </Field>

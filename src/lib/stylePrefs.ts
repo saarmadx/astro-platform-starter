@@ -4,7 +4,7 @@ import type { StyleSettings } from './types';
 
 const KEY = 'clipsmith.lastStyle';
 // what carries over to new projects (not things that only make sense for one video)
-const KEEP = ['template', 'highlight', 'position', 'wordsPerLine', 'emojis', 'emojiAnim', 'keywordHighlight', 'layout', 'facecam', 'splitRatio', 'cropX', 'pip', 'progressBar', 'censor', 'speakerColors', 'sfxVolume'] as const;
+const KEEP = ['template', 'highlight', 'position', 'wordsPerLine', 'emojis', 'emojiAnim', 'keywordHighlight', 'layout', 'facecam', 'splitRatio', 'cropX', 'pip', 'progressBar', 'censor', 'speakerColors', 'sfxVolume', 'captionScale', 'captionOffset'] as const;
 
 export type StylePrefs = Partial<Pick<StyleSettings, (typeof KEEP)[number]>>;
 

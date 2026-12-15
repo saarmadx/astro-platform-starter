@@ -103,6 +103,9 @@ export default function Home({ projects, running, onCreate, onOpen, onOpenClip, 
     const [language, setLanguage] = useState('english');
     const [asrQuality, setAsrQuality] = useState<AsrQuality>('fast');
     const [speedBoost, setSpeedBoost] = useState(false);
+    // redo the clips' captions with Best: on by itself when the graphics card makes it quick
+    const [polishBest, setPolishBest] = useState(false);
+    const polishTouched = useRef(false);
     // names and game words the speech model can't know (remembered between videos)
     const [vocab, setVocabState] = useState('');
     useEffect(() => {
@@ -154,6 +157,7 @@ export default function Home({ projects, running, onCreate, onOpen, onOpenClip, 
             // "Best" is a big download, so it is never the default; "Accurate" is a good balance
             // "Accurate" gives by far the best words and timing, so it's the default everywhere
             setAsrQuality('accurate');
+            if (!polishTouched.current) setPolishBest(!!a && half);
         });
     }, []);
 
@@ -213,7 +217,7 @@ export default function Home({ projects, running, onCreate, onOpen, onOpenClip, 
                     highlight: tpl.defaultHighlight,
                     keepShape: captionsOnly && keepShape,
                     preset,
-                    options: { minSeconds: len.min, maxSeconds: len.max, maxClips, topic, mode: modes[0], modes, picker, asr, language, asrQuality, captionsOnly, speedBoost: speedBoost && asr === 'local' && !captionsOnly, faceZoom: faceZoom && !captionsOnly, vocab: vocab.trim() || undefined }
+                    options: { minSeconds: len.min, maxSeconds: len.max, maxClips, topic, mode: modes[0], modes, picker, asr, language, asrQuality, captionsOnly, speedBoost: speedBoost && asr === 'local' && !captionsOnly, faceZoom: faceZoom && !captionsOnly, polishBest: polishBest && asr === 'local' && !captionsOnly, vocab: vocab.trim() || undefined }
                 }))
             );
             // a batch stays on this page: get ready for the next one
@@ -426,6 +430,15 @@ export default function Home({ projects, running, onCreate, onOpen, onOpenClip, 
                                         <span>
                                             <b className="text-white">⚡ Speed boost for long videos (optional)</b>
                                             <span className="block text-muted">Quick captions to find the moments, then Accurate captions only for your clips. Much faster on long streams; the clips get the same caption quality.</span>
+                                        </span>
+                                    </label>
+                                )}
+                                {asr === 'local' && !captionsOnly && asrQuality !== 'best' && (
+                                    <label className="flex items-start gap-2 rounded-lg bg-white/[0.04] px-3 py-2 text-xs">
+                                        <input type="checkbox" className="mt-0.5 accent-[var(--color-accent)]" checked={polishBest} onChange={(e) => { polishTouched.current = true; setPolishBest(e.target.checked); }} data-polish-best />
+                                        <span>
+                                            <b className="text-white">🎯 Best captions for the clips (most accurate)</b>
+                                            <span className="block text-muted">After the clips are found, their captions are made again with the Best model: about a third fewer mistakes in loud game audio. {gpu && f16 ? 'Quick on your graphics card.' : 'On this computer it runs on the processor, so it adds roughly 3 minutes per minute of clips.'}</span>
                                         </span>
                                     </label>
                                 )}

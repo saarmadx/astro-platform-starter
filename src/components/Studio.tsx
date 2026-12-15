@@ -257,7 +257,10 @@ export default function Studio() {
         const p = patch(project.id, (cur) => ({ ...cur, status: 'clipping', clips, style: searched ? { ...cur.style, layout: found2.layout, facecam: found2.facecam } : cur.style }));
         if (!p) return; // deleted meanwhile
         await reframe(p, url);
-        if (p.options.speedBoost && (p.options.asr ?? 'local') === 'local' && !p.options.captionsOnly) await recaption(p.id, 'clips');
+        const local = (p.options.asr ?? 'local') === 'local' && !p.options.captionsOnly;
+        // the clips get the most accurate captions (Best) if asked; else Speed boost's Accurate pass
+        if (local && p.options.polishBest && p.options.asrQuality !== 'best') await recaption(p.id, 'clips-best');
+        else if (local && p.options.speedBoost) await recaption(p.id, 'clips');
         if (p.options.faceZoom) await faceZoomAll(p.id, url);
     }
 

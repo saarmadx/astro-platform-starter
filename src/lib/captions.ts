@@ -96,12 +96,12 @@ export function displayText(t: CaptionTemplate, w: Word) {
 
 /** Vertical anchor of the caption block (fraction of output height). */
 export function captionY(style: StyleSettings) {
-    if (style.layout === 'split' && style.position === 'middle') return style.splitRatio ?? 0.4;
-    return style.position === 'top' ? 0.2 : style.position === 'middle' ? 0.5 : 0.74;
+    const base = style.layout === 'split' && style.position === 'middle' ? style.splitRatio ?? 0.4 : style.position === 'top' ? 0.2 : style.position === 'middle' ? 0.5 : 0.74;
+    return Math.min(0.92, Math.max(0.08, base + (style.captionOffset ?? 0)));
 }
 
 export function captionSize(tpl: CaptionTemplate, style: StyleSettings, W: number) {
-    return tpl.size * W * (style.aspect === '16:9' ? 0.6 : 1);
+    return tpl.size * W * (style.aspect === '16:9' ? 0.6 : 1) * Math.min(1.6, Math.max(0.5, style.captionScale ?? 1));
 }
 
 // ---------- .ass subtitle export ----------

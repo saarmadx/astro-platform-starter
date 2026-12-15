@@ -169,6 +169,9 @@ const normWord = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{N}']/gu, '');
  * occasionally returns times that run backwards. Real speech rarely repeats a phrase more
  * than a few times in a row, so long repeat runs are cut down to 2.
  */
+// phrases the speech model loops when it hears music or noise but no one talking
+const STOCK_LOOP = /^(thank you|thanks for watching|thank you for watching|you|bye|please subscribe|subscribe|i'm sorry|so|oh)$/;
+
 export function cleanWords(input: Word[]): Word[] {
     // drop broken timings and sort
     let words = input
@@ -186,7 +189,13 @@ export function cleanWords(input: Word[]): Word[] {
             if (phrase && i + n <= words.length) {
                 while (i + (reps + 1) * n <= words.length && words.slice(i + reps * n, i + (reps + 1) * n).map((w) => normWord(w.text)).join(' ') === phrase) reps++;
             }
-            if (reps >= 3) {
+            // A real chant ("NO NO NO NO", "go go go go") is kept. Only a loop that can't be real speech is
+            // cut to two copies: the model's stock filler ("Thank you." over music), words squeezed into
+            // almost no time, or the same phrase looping on and on.
+            const run = words.slice(i, i + reps * n);
+            const perWord = (run[run.length - 1]?.end - run[0]?.start) / Math.max(1, run.length);
+            const glitch = reps >= 3 && (STOCK_LOOP.test(phrase) || perWord < 0.12 || reps * n >= 16 || (n >= 3 && reps >= 4));
+            if (glitch) {
                 out.push(...words.slice(i, i + 2 * n)); // keep two copies, like natural speech
                 i += reps * n;
             } else {
