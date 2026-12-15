@@ -227,15 +227,28 @@ function rmsDb(a: Float32Array) {
     return 10 * Math.log10(s / Math.max(1, a.length) + 1e-12);
 }
 
+// what the model "hears" in music or noise when nobody talks
+const STOCK = /^(thank you|thanks for watching|thank you for watching|please subscribe|subscribe|you|bye|bye bye|okay|oh|so|uh|um|hmm|wow|music|applause)[.!?,]*$/i;
+/** Is a second listen's result real speech, not the model filling silence or music with stock words? */
+function plausible(words: Chunk[]): boolean {
+    if (words.length < 2) return false;
+    const text = words.map((w) => w.text.trim()).join(' ');
+    if (STOCK.test(text)) return false;
+    // the same word over and over in a few seconds is the model looping
+    const uniq = new Set(words.map((w) => w.text.trim().toLowerCase().replace(/[^a-z']/g, '')));
+    return uniq.size >= Math.min(3, words.length);
+}
+
 self.onmessage = async (e: MessageEvent) => {
-    const { id, audio, model, language, precise } = e.data as { id: number; audio: Float32Array; model: string; language: string; precise: boolean };
+    const { id, audio, model, language, precise, debug, win, noRecover } = e.data as { id: number; audio: Float32Array; model: string; language: string; precise: boolean; debug?: boolean; win?: [number, number]; noRecover?: boolean };
+    const recover = !noRecover;
     try {
         await load(model, precise);
         const englishOnly = model.endsWith('.en');
         const opts = englishOnly ? {} : { language, task: 'transcribe' };
         let level: 'word' | 'segment' = 'word';
         const chunks: Chunk[] = [];
-        const parts = windows(audio);
+        const parts = win ? windows(audio, win[0], win[1]) : windows(audio);
         for (let k = 0; k < parts.length; k++) {
             const [a, b] = parts[k];
             const piece = audio.subarray(a, b);
@@ -243,26 +256,56 @@ self.onmessage = async (e: MessageEvent) => {
             const len = (b - a) / SR;
             post({ type: 'progress', id, done: k, total: parts.length });
             if (rmsDb(piece) < -60) continue; // silence: nothing to hear (and Whisper would invent words)
-            let out: { chunks?: Chunk[] };
-            if (level === 'word') {
-                try {
-                    out = await asr!(piece, { ...opts, return_timestamps: 'word' });
-                } catch (err) {
-                    console.warn('word timing unavailable:', err instanceof Error ? err.message : err);
-                    // some models can't time single words: phrase timings instead (words spread across each phrase)
-                    level = 'segment';
-                    out = await asr!(piece, { ...opts, return_timestamps: true });
+            // one listen: words of this stretch, timed, sound labels dropped (times relative to `p`)
+            const listen = async (p: Float32Array): Promise<Chunk[]> => {
+                const plen = p.length / SR;
+                let out: { chunks?: Chunk[]; text?: string };
+                if (level === 'word') {
+                    try {
+                        out = await asr!(p, { ...opts, return_timestamps: 'word' });
+                    } catch (err) {
+                        console.warn('word timing unavailable:', err instanceof Error ? err.message : err);
+                        // some models can't time single words: phrase timings instead (words spread across each phrase)
+                        level = 'segment';
+                        out = await asr!(p, { ...opts, return_timestamps: true });
+                    }
+                } else out = await asr!(p, { ...opts, return_timestamps: true });
+                if (debug) post({ type: 'debug', id, window: [off, off + plen], db: rmsDb(p), text: out.text, chunks: out.chunks?.length ?? 0 });
+                const timed = level === 'word' ? snapToSpeech(out.chunks ?? [], p) : out.chunks ?? [];
+                return timed.filter((c) => {
+                    // sound labels like [BLANK_AUDIO], [wind], (music) are not speech
+                    if (/^\s*[\[(*♪]|[\])*♪]\s*$/.test(c.text)) return false;
+                    const st = c.timestamp[0];
+                    return st != null && isFinite(st) && st <= plen + 0.5; // nothing can start after the piece ends
+                });
+            };
+            const found = (await listen(piece)).map((c) => ({ text: c.text, timestamp: [c.timestamp[0], c.timestamp[1] == null ? null : Math.min(c.timestamp[1], len)] as [number, number | null] }));
+            // With loud game music the model often stops early or skips a sentence inside a 30 s piece.
+            // Stretches of 2.5 s or more with no words get a second, closer listen of their own.
+            if (level === 'word' && recover) {
+                const gaps: [number, number][] = [];
+                let prev = 0;
+                for (const c of [...found, { text: '', timestamp: [len, len] as [number, number | null] }]) {
+                    const st = c.timestamp[0];
+                    if (st - prev >= 2.5) gaps.push([Math.max(0, prev - 0.2), Math.min(len, st + 0.2)]);
+                    prev = Math.max(prev, c.timestamp[1] ?? st);
                 }
-            } else out = await asr!(piece, { ...opts, return_timestamps: true });
-            const timed = level === 'word' ? snapToSpeech(out.chunks ?? [], piece) : out.chunks ?? [];
-            for (const c of timed) {
-                // sound labels like [BLANK_AUDIO], [wind], (music) are not speech
-                if (/^\s*[\[(*♪]|[\])*♪]\s*$/.test(c.text)) continue;
-                const s = c.timestamp[0];
-                if (s == null || !isFinite(s) || s > len + 0.5) continue; // nothing can start after the piece ends
-                const end = c.timestamp[1] == null ? null : Math.min(c.timestamp[1], len);
-                chunks.push({ text: c.text, timestamp: [s + off, end == null ? null : end + off] });
+                for (const [ga, gb] of gaps) {
+                    const sub = piece.subarray(Math.floor(ga * SR), Math.floor(gb * SR));
+                    if (sub.length < SR * 1.5 || rmsDb(sub) < -50) continue;
+                    const extra = await listen(sub);
+                    if (!plausible(extra)) continue;
+                    for (const c of extra) {
+                        const st = c.timestamp[0] + ga;
+                        // keep only what falls in the gap (the edges belong to the words around it)
+                        if (st < ga + 0.15 && ga > 0) continue;
+                        if (st > gb - 0.1 && gb < len) continue;
+                        found.push({ text: c.text, timestamp: [st, c.timestamp[1] == null ? null : Math.min(len, c.timestamp[1] + ga)] });
+                    }
+                }
+                found.sort((x, y) => x.timestamp[0] - y.timestamp[0]);
             }
+            for (const c of found) chunks.push({ text: c.text, timestamp: [c.timestamp[0] + off, c.timestamp[1] == null ? null : c.timestamp[1] + off] });
         }
         post({ type: 'result', id, level, chunks });
     } catch (err) {
