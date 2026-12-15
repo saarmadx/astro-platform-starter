@@ -4,13 +4,13 @@ import { projectEvents } from '../lib/audio';
 import { bleepSpans } from '../lib/censor';
 import { buildSrt, displayWords, groupWords } from '../lib/captions';
 import { drawScene, drawVideoLayer, roundRect, sourcePointAt, stickerBox, wrap } from '../lib/draw';
-import { allSfx, autoReplay, autoSfx, autoShakes, cutTimes, PIP_DEFAULT, replayLength } from '../lib/fx';
+import { allSfx, autoReplay, autoSfx, autoShakes, autoTeaser, cutTimes, PIP_DEFAULT, replayLength, teaserLength } from '../lib/fx';
 import { playSfx, SFX_KINDS } from '../lib/sfx';
 import { analyseClip, closeVideo, detectFacecam, openVideo } from '../lib/faces';
 import { makeFaceZooms, withFaceZooms } from '../lib/facezoom';
 import { outputSize } from '../lib/geometry';
 import { DEFAULT_SPEAKER_COLORS, getTemplate, perLine, TEMPLATES, TITLE_FONT } from '../lib/templates';
-import { ensureSegs, outputDuration, removeRanges, segmentsOf, silenceCuts, skipCut, toOutputClamped, toSource, withSegs } from '../lib/timeline';
+import { ensureSegs, outputDuration, removeRanges, segmentsOf, silenceCuts, skipCut, splitIntoParts, toOutputClamped, toSource, withSegs } from '../lib/timeline';
 import { titleIdeas } from '../lib/titles';
 import { fixPrompt, parseFixes, replacePhrase } from '../lib/fixwords';
 import type { Aspect, Brand, CaptionPosition, Clip, Layout, Project, SfxKind, StyleSettings, Word } from '../lib/types';
@@ -89,6 +89,8 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
     const logoRef = useRef<HTMLImageElement | null>(null);
     const freezeRef = useRef<number | null>(null); // performance.now() when the freeze ending started
     const replayRef = useRef(false); // true while the preview plays the instant replay
+    const teaserRef = useRef(false); // true while the preview plays the hook-first opening
+    const flashRef = useRef(0); // performance.now() of the rewind flash after the opening
     const lastTimeRef = useRef(0);
     const lastStateRef = useRef(0);
     const selectedStickerRef = useRef<number | null>(null);
@@ -155,6 +157,17 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
                         v.currentTime = s.clip.start;
                         v.play().catch(() => {});
                     } else freezing = prog;
+                } else if (teaserRef.current) {
+                    // hook-first opening: the peak, then a flash and the clip from the start
+                    const tz = s.clip.teaser;
+                    if (!tz || v.currentTime >= tz.end || v.currentTime < tz.start - 0.5) {
+                        teaserRef.current = false;
+                        if (tz && !v.paused) {
+                            v.currentTime = s.clip.start;
+                            flashRef.current = performance.now();
+                            playSfx('whoosh', s.style.sfxVolume ?? 0.8).catch(() => {});
+                        }
+                    }
                 } else if (replayRef.current) {
                     // instant replay: slowed down, then the freeze ending or back to the start
                     const r = s.clip.replay;
@@ -214,6 +227,14 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
                 const ctx = c.getContext('2d');
                 if (ctx) {
                     drawScene(ctx, v, v.currentTime, { clip: s.clip, style: s.style, brand: s.brand, groups: s.groups, logo: logoRef.current, freezing, replaying: replayRef.current });
+                    // the white rewind flash right after the hook-first opening
+                    const fl = (performance.now() - flashRef.current) / 1000;
+                    if (fl < 0.18) {
+                        ctx.save();
+                        ctx.fillStyle = `rgba(255,255,255,${0.6 * (1 - fl / 0.18)})`;
+                        ctx.fillRect(0, 0, c.width, c.height);
+                        ctx.restore();
+                    }
                     const sel = selectedStickerRef.current;
                     const st = sel !== null ? s.clip.stickers?.[sel] : undefined;
                     if (st && !replayRef.current && freezing === null) {
@@ -420,6 +441,7 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
         freezeRef.current = null;
         if (replayRef.current && v) v.playbackRate = 1;
         replayRef.current = false;
+        teaserRef.current = false;
         if (v) v.currentTime = Math.max(0, Math.min(project.duration, t));
     }
     function togglePlay() {
@@ -427,6 +449,11 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
         if (!v) return;
         if (v.paused) {
             if (v.currentTime >= clip.end - 0.02 || v.currentTime < clip.start) v.currentTime = clip.start;
+            // from the very start: the hook-first opening plays first, like in the export
+            if (clip.teaser && teaserLength(clip) && v.currentTime <= clip.start + 0.05 && !teaserRef.current) {
+                teaserRef.current = true;
+                v.currentTime = clip.teaser.start;
+            }
             v.play().catch(() => {});
         } else v.pause();
     }
@@ -805,6 +832,45 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
                                         </>
                                     )}
                                 </div>
+                                <div className="flex flex-col gap-2 rounded-xl bg-white/[0.04] p-3" data-teaser-panel>
+                                    <Toggle
+                                        label="⏮ Hook-first opening"
+                                        hint="Starts with the clip's best 2 seconds, a quick rewind flash, then the whole clip"
+                                        checked={!!teaserLength(clip)}
+                                        onChange={(on) => editClip({ teaser: on ? autoTeaser(clip, events, words) : undefined })}
+                                    />
+                                    {clip.teaser && teaserLength(clip) > 0 && (
+                                        <>
+                                            <p className="text-xs text-muted" data-teaser-info>
+                                                Opens with {timecode(Math.max(0, toOutputClamped(clip, clip.teaser.start)))}–{timecode(toOutputClamped(clip, clip.teaser.end))} of the clip ({teaserLength(clip).toFixed(1)}s). Press play from the start to see it.
+                                            </p>
+                                            <Field label={`Length: ${teaserLength(clip).toFixed(1)}s`}>
+                                                <input type="range" min={1} max={4} step={0.1} value={teaserLength(clip)} onChange={(e) => setClip({ teaser: { start: clip.teaser!.start, end: Math.min(clip.end, clip.teaser!.start + +e.target.value) } })} className="w-full accent-[var(--color-accent)]" />
+                                            </Field>
+                                            <div className="flex flex-wrap gap-2">
+                                                <button className="tl-btn" onClick={() => editClip({ teaser: { start: Math.max(clip.start, Math.min(time, clip.end - 1)), end: Math.min(clip.end, Math.max(clip.start, time) + teaserLength(clip)) } })}>Start it at the playhead</button>
+                                                <button className="tl-btn" onClick={() => editClip({ teaser: autoTeaser(clip, events, words) })}>Pick the best moment again</button>
+                                            </div>
+                                        </>
+                                    )}
+                                    <button
+                                        className="tl-btn self-start"
+                                        onClick={() => {
+                                            const p = latest.current;
+                                            commit({ ...p, clips: p.clips.map((c) => (teaserLength(c) ? c : { ...c, teaser: autoTeaser(c, events, words) })) });
+                                            setBusy('Hook-first opening added to every clip.');
+                                            setTimeout(() => setBusy(''), 2500);
+                                        }}
+                                    >
+                                        Add to all clips
+                                    </button>
+                                </div>
+                                <SeriesSplit clip={clip} words={words} onSplit={(parts) => {
+                                    const p = latest.current;
+                                    const i = p.clips.findIndex((c) => c.id === clip.id);
+                                    commit({ ...p, clips: [...p.clips.slice(0, i), ...parts, ...p.clips.slice(i + 1)] });
+                                    onSelectClip(parts[0].id);
+                                }} />
                                 <div className="flex flex-col gap-2 rounded-xl bg-white/[0.04] p-3" data-face-zoom-panel>
                                     <Toggle
                                         label="😶 Face zoom on awkward silences"
@@ -1859,5 +1925,35 @@ function ExportChecks({ clip, style, words, brand }: { clip: Clip; style: StyleS
                 </li>
             ))}
         </ul>
+    );
+}
+
+/** Turns a long clip into Part 1, Part 2... (each part but the last ends on "Part N in the next video 👇"). */
+function SeriesSplit({ clip, words, onSplit }: { clip: Clip; words: Word[]; onSplit: (parts: Clip[]) => void }) {
+    const [ask, setAsk] = useState<number | null>(null);
+    const len = outputDuration(clip);
+    const options = [2, 3].filter((n) => len / n >= 15);
+    return (
+        <div className="flex flex-col gap-2 rounded-xl bg-white/[0.04] p-3" data-series-panel>
+            <p className="text-sm font-semibold">📺 Make it a series</p>
+            <p className="text-xs text-muted">
+                {options.length
+                    ? 'Splits this clip into parts at pauses in the talking. Each part but the last ends on “Part 2 in the next video 👇”, and later parts open with “Part 2”, “Part 3”. More posts, and viewers come back for the next part.'
+                    : 'This clip is too short to split (each part needs at least 15 seconds).'}
+            </p>
+            {ask === null ? (
+                <div className="flex gap-2">
+                    {options.map((n) => (
+                        <button key={n} className="tl-btn" onClick={() => setAsk(n)}>Split into {n} parts</button>
+                    ))}
+                </div>
+            ) : (
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span>Split into {ask} parts of about {Math.round(len / ask)}s each? The clip is replaced by its parts.</span>
+                    <button className="tl-btn !bg-accent !text-ink" onClick={() => { onSplit(splitIntoParts(clip, words, ask)); setAsk(null); }}>Split</button>
+                    <button className="tl-btn" onClick={() => setAsk(null)}>Cancel</button>
+                </div>
+            )}
+        </div>
     );
 }

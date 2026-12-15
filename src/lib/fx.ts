@@ -67,3 +67,36 @@ export function allSfx(clip: Clip): { t: number; kind: SfxKind }[] {
     if (!snd) return base;
     return [...base, ...cutTimes(clip).map((t) => ({ t, kind: snd }))].sort((a, b) => a.t - b.t);
 }
+
+/** Length of the hook-first opening in the finished video (0 when off). */
+export function teaserLength(clip: Clip): number {
+    const t = clip.teaser;
+    return t && t.end - t.start >= 0.5 ? t.end - t.start : 0;
+}
+
+/**
+ * The best moment of the clip for a hook-first opening: the biggest laugh, chat spike or loud
+ * reaction (not in the first seconds, which the viewer sees anyway), about 2 seconds around its start.
+ */
+export function autoTeaser(clip: Clip, events: AudioEvent[], words: { start: number; end: number; text: string }[] = []): { start: number; end: number } {
+    const segs = keptSegments(clip);
+    const kept = (t: number) => segs.find((s) => t >= s.start && t < s.end);
+    const late = (t: number) => t > clip.start + 3 && t < clip.end - 0.5;
+    const rank = (e: AudioEvent) => (e.type === 'chat' ? 3 : e.type === 'reaction' ? 2 : e.type === 'loud' ? 1.5 : e.type === 'hype' ? 1.2 : 0) * (1 + e.strength / 10);
+    const best = events.filter((e) => late(e.start) && kept(e.start)).sort((a, b) => rank(b) - rank(a))[0];
+    // nothing heard: the last third of the clip, where the payoff usually is
+    let peak = best ? best.start : clip.start + (clip.end - clip.start) * 0.7;
+    if (!best && words.length) {
+        const w = words.filter((x) => x.start > clip.start + (clip.end - clip.start) * 0.5 && x.end < clip.end && /!/.test(x.text))[0];
+        if (w) peak = w.start;
+    }
+    const seg = kept(peak) ?? segs[segs.length - 1];
+    // a little of the setup before the peak and the reaction after it, inside one kept part
+    let start = Math.max(seg.start, peak - 0.9);
+    let end = Math.min(seg.end, start + 2.2);
+    if (end - start < 1.2) start = Math.max(seg.start, end - 2.2);
+    // begin on a word, so it doesn't start mid-syllable
+    const w = words.find((x) => x.start >= start && x.start < start + 0.4);
+    if (w && end - w.start >= 1) start = w.start;
+    return { start, end };
+}

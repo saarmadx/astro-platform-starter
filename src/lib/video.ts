@@ -3,11 +3,11 @@ import { fetchFile, toBlobURL } from '@ffmpeg/util';
 import { bleepSpans } from './censor';
 import { buildAss, captionSize, captionY, displayWords, emojiEvents, groupWords } from './captions';
 import { drawFreezeText, drawHookTitleText, drawReplayBadge, drawSticker, emojiPng, pipBox, pipMaskPngs, textOverlayPng, WATERMARK_CYCLE, WATERMARK_SECONDS, watermarkMargins, watermarkPng, zoomTarget } from './draw';
-import { allShakes, allSfx, allZooms, replayLength } from './fx';
+import { allShakes, allSfx, allZooms, replayLength, teaserLength } from './fx';
 import { sfxWav } from './sfx';
 import { coverBox, cropPath, cropWindow, outputSize, posAt, type Box } from './geometry';
 import { FONT_FILES, getTemplate, perLine } from './templates';
-import { keptSegments, outputDuration, segmentsOf, styleAt, toOutput, toOutputClamped, toSource } from './timeline';
+import { keptSegments, outputDuration, segAt, segmentsOf, styleAt, toOutput, toOutputClamped, toSource } from './timeline';
 import type { Brand, Clip, Project, StyleSettings, Word, Zoom } from './types';
 
 // All video work happens in the user's browser with ffmpeg.wasm, so videos never have to be
@@ -716,9 +716,47 @@ function audioCommand(o: RenderOptions, input: string, out: string, sfxFiles: { 
 // and the frame rate setting, so two at once would spoil each other
 let renderChain: Promise<unknown> = Promise.resolve();
 export function renderClip(o: RenderOptions): Promise<Blob> {
-    const run = renderChain.then(() => renderClipNow(o));
+    const run = renderChain.then(() => (teaserLength(o.clip) ? renderWithTeaser(o) : renderClipNow(o)));
     renderChain = run.catch(() => undefined);
     return run;
+}
+
+/** The hook-first opening as a clip of its own: the peak moment, ending on a rewind flash and whoosh. */
+function teaserClip(clip: Clip, withSound: boolean): Clip {
+    const t = clip.teaser!;
+    const seg = segAt(clip, t.start);
+    const inside = (x: number) => x >= t.start && x < t.end;
+    return {
+        ...clip,
+        start: t.start,
+        end: t.end,
+        segs: [{ id: 'teaser', start: t.start, end: t.end, layout: seg?.layout, cropX: seg?.cropX, splitRatio: seg?.splitRatio }],
+        cuts: [],
+        splits: [],
+        replay: undefined,
+        freeze: undefined,
+        hookTitle: undefined,
+        teaser: undefined,
+        transition: undefined,
+        zooms: (clip.zooms ?? []).filter((z) => z.end > t.start && z.start < t.end),
+        sfx: [...(clip.sfx ?? []).filter((x) => inside(x.t)), ...(withSound ? [{ t: Math.max(t.start, t.end - 0.4), kind: 'whoosh' as const }] : [])],
+        shakes: [...(clip.shakes ?? []).filter((x) => inside(x.t)), { t: Math.max(t.start, t.end - 0.12), kind: 'flash' as const }],
+        stickers: (clip.stickers ?? []).filter((st) => st.end > t.start && st.start < t.end)
+    };
+}
+
+/** Hook-first: the peak moment first, then the whole clip as usual (rendered exactly as without it). */
+async function renderWithTeaser(o: RenderOptions): Promise<Blob> {
+    const teaserLen = teaserLength(o.clip);
+    const share = Math.min(0.3, teaserLen / (teaserLen + outputDuration(o.clip)) + 0.05);
+    const report = o.onProgress;
+    const sound = await hasAudio(o.file);
+    // no progress bar in the opening (it would fill up in two seconds)
+    const teaser = await renderClipNow({ ...o, clip: teaserClip(o.clip, sound), style: { ...o.style, progressBar: false }, onProgress: (r) => report(r * share) });
+    const main = await renderClipNow({ ...o, onProgress: (r) => report(share + r * (1 - share) * 0.97) });
+    const joined = await joinVideos([new Uint8Array(await teaser.arrayBuffer()), new Uint8Array(await main.arrayBuffer())]);
+    report(1);
+    return joined;
 }
 
 async function renderClipNow(o: RenderOptions): Promise<Blob> {

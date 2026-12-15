@@ -165,3 +165,73 @@ export function mergeSpans(spans: Span[]): Span[] {
     }
     return out;
 }
+
+/**
+ * Splits a long clip into a series (Part 1, Part 2...). Each cut lands in a pause between words
+ * close to an even split. Every part but the last ends on "Part N in the next video 👇".
+ */
+export function splitIntoParts(clip: Clip, words: Word[], n: number): Clip[] {
+    const segs = segmentsOf(clip);
+    const total = outputDuration(clip);
+    if (n < 2 || total / n < 5) return [clip];
+    // pauses between words, in finished-video time, with how good a cut they make
+    const inside = words.filter((w) => w.end > clip.start && w.start < clip.end).sort((a, b) => a.start - b.start);
+    const gaps: { at: number; score: number }[] = [];
+    for (let i = 0; i + 1 < inside.length; i++) {
+        const a = toOutput(clip, inside[i].end, keptSegments(clip));
+        const b = toOutput(clip, inside[i + 1].start, keptSegments(clip));
+        if (a === null || b === null || b < a) continue;
+        const sentence = /[.!?…]$/.test(inside[i].text.trim()) ? 1 : 0;
+        gaps.push({ at: (a + b) / 2, score: (b - a) + sentence });
+    }
+    const cuts: number[] = [];
+    for (let k = 1; k < n; k++) {
+        const target = (total * k) / n;
+        // the best pause within 20% of the part length of the even split, else the even split itself
+        const near = gaps.filter((g) => Math.abs(g.at - target) < (total / n) * 0.2);
+        const pick = near.sort((x, y) => y.score - Math.abs(y.at - target) / 10 - (x.score - Math.abs(x.at - target) / 10))[0];
+        cuts.push(pick ? pick.at : target);
+    }
+    const bounds = [0, ...cuts, total];
+    const parts: Clip[] = [];
+    for (let k = 0; k < n; k++) {
+        const o0 = bounds[k];
+        const o1 = bounds[k + 1];
+        // the source pieces that make up [o0, o1) of the finished video
+        const own: Seg[] = [];
+        let acc = 0;
+        for (const s of segs) {
+            const len = s.end - s.start;
+            const a = Math.max(o0, acc);
+            const b = Math.min(o1, acc + len);
+            if (b - a > 0.05) own.push({ ...s, id: newSegId(), start: s.start + (a - acc), end: s.start + (b - acc) });
+            acc += len;
+        }
+        if (!own.length) continue;
+        const start = own[0].start;
+        const end = own[own.length - 1].end;
+        const has = (t: number) => own.some((s) => t >= s.start && t < s.end);
+        const last = k === n - 1;
+        parts.push({
+            ...clip,
+            id: `${clip.id}-p${k + 1}-${Date.now().toString(36)}`,
+            title: `${clip.title} (Part ${k + 1})`,
+            start,
+            end,
+            segs: own,
+            cuts: [],
+            splits: [],
+            hookTitle: k === 0 ? clip.hookTitle : { text: `Part ${k + 1}`, seconds: 2 },
+            freeze: last ? clip.freeze : { seconds: 1.5, text: `Part ${k + 2} in the next video 👇` },
+            replay: last && clip.replay && has(clip.replay.start) ? clip.replay : undefined,
+            teaser: clip.teaser && has(clip.teaser.start) && has(clip.teaser.end - 0.01) ? clip.teaser : undefined,
+            zooms: (clip.zooms ?? []).filter((z) => has(z.start)),
+            sfx: (clip.sfx ?? []).filter((x) => has(x.t)),
+            shakes: (clip.shakes ?? []).filter((x) => has(x.t)),
+            stickers: (clip.stickers ?? []).filter((st) => has(st.start)),
+            markers: (clip.markers ?? []).filter((m) => has(m)),
+            translation: clip.translation
+        });
+    }
+    return parts.length > 1 ? parts : [clip];
+}

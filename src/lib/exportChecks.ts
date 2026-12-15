@@ -2,6 +2,7 @@
 import { captionY, displayWords } from './captions';
 import { isSwear } from './censor';
 import { pipBox } from './draw';
+import { replayLength, teaserLength } from './fx';
 import { outputDuration, segmentsOf } from './timeline';
 import type { Brand, Clip, StyleSettings, Word } from './types';
 
@@ -9,7 +10,7 @@ export type Check = { level: 'warn' | 'tip'; text: string };
 
 export function exportChecks(clip: Clip, style: StyleSettings, words: Word[], brand?: Brand): Check[] {
     const out: Check[] = [];
-    const len = outputDuration(clip) + (clip.freeze?.seconds ?? 0);
+    const len = outputDuration(clip) + (clip.freeze?.seconds ?? 0) + teaserLength(clip) + replayLength(clip);
     if (len > 180) out.push({ level: 'warn', text: `It’s ${Math.round(len)}s long. YouTube only counts videos up to 3 minutes as Shorts. Trim it in the timeline.` });
     if (len < 5) out.push({ level: 'warn', text: `It’s only ${len.toFixed(1)}s long. Very short clips rarely get views.` });
     if (style.aspect !== '9:16') out.push({ level: 'tip', text: `It exports as ${style.aspect}. Shorts, TikTok and Reels look best in 9:16 (Layout tab).` });
