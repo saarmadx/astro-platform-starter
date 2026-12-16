@@ -290,9 +290,16 @@ self.onmessage = async (e: MessageEvent) => {
                     if (st - prev >= 2.5) gaps.push([Math.max(0, prev - 0.2), Math.min(len, st + 0.2)]);
                     prev = Math.max(prev, c.timestamp[1] ?? st);
                 }
-                // at most 4 second listens per piece, the longest gaps first (keeps it quick in long quiet stretches)
-                gaps.sort((x, y) => y[1] - y[0] - (x[1] - x[0]));
-                for (const [ga, gb] of gaps.slice(0, 4)) {
+                // A long gap is listened to in pieces of at most ~8 s (cut at quiet moments): given the whole
+                // gap, the model skips to the speech at its end again. At most 6 second listens per piece,
+                // the longest stretches first (keeps it quick in long quiet stretches).
+                const pieces: [number, number][] = [];
+                for (const [ga, gb] of gaps) {
+                    if (gb - ga <= 9) pieces.push([ga, gb]);
+                    else for (const [x, y] of windows(piece.subarray(Math.floor(ga * SR), Math.floor(gb * SR)), 8, 4)) pieces.push([ga + x / SR, ga + y / SR]);
+                }
+                pieces.sort((x, y) => y[1] - y[0] - (x[1] - x[0]));
+                for (const [ga, gb] of pieces.slice(0, 6)) {
                     const sub = piece.subarray(Math.floor(ga * SR), Math.floor(gb * SR));
                     if (sub.length < SR * 1.5 || rmsDb(sub) < -50) continue;
                     const extra = await listen(sub);
