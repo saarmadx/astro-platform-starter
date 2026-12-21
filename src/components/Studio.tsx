@@ -9,6 +9,7 @@ import { makeFaceZooms, withFaceZooms } from '../lib/facezoom';
 import { loadStylePrefs } from '../lib/stylePrefs';
 import { fixTranscript } from '../lib/vocab';
 import { scanGameScreens } from '../lib/gameScreens';
+import { analyseAction } from '../lib/action';
 import { cancelTranscription, cleanWords } from '../lib/localAsr';
 import { DEFAULT_BRAND, deleteProject, listProjects, loadBrand, saveBrand, saveProject } from '../lib/store';
 import type { Aspect, Brand, Clip, Project, StyleSettings } from '../lib/types';
@@ -327,8 +328,11 @@ export default function Studio() {
                 if (!clip) continue;
                 try {
                     const res = await analyseClip(url, clip.start, clip.end, project.style.aspect, { video, track: needTrack, budgetMs: 30000 });
+                    // "Follow the action" (remembered from last time): where the action is in this clip
+                    const style = projectsRef.current.find((x) => x.id === id)?.style ?? project.style;
+                    const actionTrack = style.followAction && ['manual', 'split', 'pip'].includes(style.layout) ? await analyseAction(video, clip, style).catch(() => undefined) : undefined;
                     // only the thumbnail and the face track are written, on top of any edits made meanwhile
-                    patch(id, (cur) => ({ ...cur, thumb: cur.thumb ?? res.thumb, clips: cur.clips.map((c) => (c.id === ids[i] ? { ...c, track: res.track ?? c.track, thumb: res.thumb } : c)) }));
+                    patch(id, (cur) => ({ ...cur, thumb: cur.thumb ?? res.thumb, clips: cur.clips.map((c) => (c.id === ids[i] ? { ...c, track: res.track ?? c.track, thumb: res.thumb, actionTrack: actionTrack ?? c.actionTrack } : c)) }));
                 } catch {
                     /* reframing is optional; keep the clip centred */
                 }

@@ -26,9 +26,25 @@ export function faceToPos(faceX: number, vw: number, vh: number, aspect: Aspect)
     return Math.min(1, Math.max(0, (faceX * vw - cw / 2) / (vw - cw)));
 }
 
+/** Width of the gameplay window in the source for the current layout (the part the crop slides across). */
+export function gameWindowWidth(style: StyleSettings, vw: number, vh: number): number {
+    if (style.layout === 'split') {
+        // the gameplay sits under the facecam: its window has the shape of the lower part of the output
+        const ar = aspectRatio(style.aspect);
+        const lower = ar / (1 - (style.splitRatio ?? 0.4));
+        return Math.min(vw, vh * lower);
+    }
+    return cropWindow(vw, vh, style.aspect).cw;
+}
+
 /** Crop keyframes (absolute time -> crop position) for the current layout. */
 export function cropPath(clip: Clip, style: StyleSettings, vw: number, vh: number): { t: number; x: number }[] {
-    if (style.layout === 'manual' || style.layout === 'pip') return [{ t: clip.start, x: style.cropX }];
+    // follow the action: the gameplay window slides to where things move (fixed, facecam and bubble layouts)
+    if (style.followAction && clip.actionTrack?.length && (style.layout === 'manual' || style.layout === 'pip' || style.layout === 'split')) {
+        const cw = gameWindowWidth(style, vw, vh);
+        if (vw - cw >= 1) return clip.actionTrack.map((p) => ({ t: p.t, x: Math.min(1, Math.max(0, (p.x * vw - cw / 2) / (vw - cw))) }));
+    }
+    if (style.layout === 'manual' || style.layout === 'pip' || style.layout === 'split') return [{ t: clip.start, x: style.cropX }];
     if (style.layout !== 'auto' || !clip.track?.length) return [{ t: clip.start, x: 0.5 }];
     return clip.track.map((p) => ({ t: p.t, x: faceToPos(p.x, vw, vh, style.aspect) }));
 }

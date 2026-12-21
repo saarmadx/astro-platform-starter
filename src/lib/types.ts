@@ -53,6 +53,8 @@ export type Clip = {
     /** screen shakes / flashes (absolute source times) */
     shakes?: { t: number; kind: 'shake' | 'flash' | 'both' }[];
     /** replay a moment slowed down after the clip */
+    /** where the action is through the clip (centre of the motion, fraction of the source width) */
+    actionTrack?: { t: number; x: number }[];
     replay?: { start: number; end: number; speed: number; /** 'moment': right after the moment instead of after the clip */ at?: 'end' | 'moment' };
     /** hook-first opening: this peak moment (source times, inside the clip) plays first, then a quick
      *  rewind flash, then the clip from the start */
@@ -134,6 +136,8 @@ export type StyleSettings = {
     captionLang?: 'original' | 'translated' | 'both';
     /** stream chat shown on screen (needs a chat replay on the project) */
     chatOverlay?: { on: boolean; position: 'top' | 'middle' | 'bottom'; side: 'left' | 'right' };
+    /** the gameplay crop follows where things move on screen (Fixed, Facecam and bubble layouts) */
+    followAction?: boolean;
     /** caption size, 1 = the style's normal size */
     captionScale?: number;
     /** move captions up (-) or down (+), as a fraction of the video height */

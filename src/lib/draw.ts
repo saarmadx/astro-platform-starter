@@ -195,7 +195,7 @@ export function drawVideoLayer(ctx: CanvasRenderingContext2D, video: HTMLVideoEl
         const ar = W / (H - TH);
         const cw = Math.min(vw, vh * ar);
         const ch = Math.min(vh, vw / ar);
-        drawRegion(ctx, video, (vw - cw) * style.cropX, (vh - ch) / 2, cw, ch, 0, TH, W, H - TH, zMain, px, py);
+        drawRegion(ctx, video, (vw - cw) * posAt(cropPath(clip, style, vw, vh), t), (vh - ch) / 2, cw, ch, 0, TH, W, H - TH, zMain, px, py);
         ctx.fillStyle = '#000';
         ctx.fillRect(0, TH - 2, W, 4);
         return;
@@ -257,7 +257,7 @@ export function sourcePointAt(clip: Clip, baseStyle: StyleSettings, t: number, v
         const ar = W / (H - TH);
         const cw = Math.min(vw, vh * ar);
         const ch = Math.min(vh, vw / ar);
-        return clamp(back(zoomBox(coverBox({ x: (vw - cw) * style.cropX, y: (vh - ch) / 2, w: cw, h: ch }, ar), zMain, px, py), 0, TH, W, H - TH));
+        return clamp(back(zoomBox(coverBox({ x: (vw - cw) * posAt(cropPath(clip, style, vw, vh), t), y: (vh - ch) / 2, w: cw, h: ch }, ar), zMain, px, py), 0, TH, W, H - TH));
     }
     if (style.layout === 'pip') {
         const b = pipBox(style, W, H);

@@ -398,7 +398,8 @@ function layout(
         const gh = even(Math.min(vh, vw / ar));
         g.push(`[${v}]split[fa][fb]`);
         g.push(`[fa]crop=${even(fc.w * vw)}:${even(fc.h * vh)}:${Math.round(fc.x * vw)}:${Math.round(fc.y * vh)},scale=${W}:${TH}:force_original_aspect_ratio=increase,crop=${W}:${TH},setsar=1${zp(W, TH, 'cam', coverBox({ x: Math.round(fc.x * vw), y: Math.round(fc.y * vh), w: even(fc.w * vw), h: even(fc.h * vh) }, W / TH))}[top]`);
-        g.push(`[fb]crop=${gw}:${gh}:${Math.round((vw - gw) * style.cropX)}:${Math.round((vh - gh) / 2)},scale=${W}:${BH}:force_original_aspect_ratio=increase,crop=${W}:${BH},setsar=1${zp(W, BH, 'main', coverBox({ x: Math.round((vw - gw) * style.cropX), y: Math.round((vh - gh) / 2), w: gw, h: gh }, W / BH))}[bot]`);
+        // the gameplay window stays put, or slides with the action
+        g.push(`[fb]crop=w=${gw}:h=${gh}:x='${cropExpr(cropPoints, Math.max(0, vw - gw))}':y=${Math.round((vh - gh) / 2)},scale=${W}:${BH}:force_original_aspect_ratio=increase,crop=${W}:${BH},setsar=1${zp(W, BH, 'main', coverBox({ x: midCropX(Math.max(0, vw - gw)), y: Math.round((vh - gh) / 2), w: gw, h: gh }, W / BH))}[bot]`);
         g.push(`[top][bot]vstack=inputs=2,drawbox=x=0:y=${TH - 2}:w=${W}:h=4:color=black:t=fill[v0]`);
     } else if (style.layout === 'pip') {
         // full gameplay with the facecam in a round (or rounded) bubble with a white rim
@@ -408,7 +409,7 @@ function layout(
         const mask = addInput('/pipmask.png');
         const rim = addInput('/piprim.png');
         g.push(`[${v}]split[fa][fb]`);
-        g.push(`[fb]crop=${even(cw)}:${even(ch)}:${Math.round((vw - cw) * style.cropX)}:${Math.round(y)},scale=${W}:${H}:flags=bicubic,setsar=1${zp(W, H, 'main', { x: Math.round((vw - cw) * style.cropX), y: Math.round(y), w: even(cw), h: even(ch) })}[bg]`);
+        g.push(`[fb]crop=w=${even(cw)}:h=${even(ch)}:x='${cropExpr(cropPoints, Math.max(0, vw - cw))}':y=${Math.round(y)},scale=${W}:${H}:flags=bicubic,setsar=1${zp(W, H, 'main', { x: midCropX(Math.max(0, vw - cw)), y: Math.round(y), w: even(cw), h: even(ch) })}[bg]`);
         g.push(`[fa]crop=${even(fc.w * vw)}:${even(fc.h * vh)}:${Math.round(fc.x * vw)}:${Math.round(fc.y * vh)},scale=${b.s}:${b.s}:force_original_aspect_ratio=increase,crop=${b.s}:${b.s},setsar=1${zp(b.s, b.s, 'cam', coverBox({ x: Math.round(fc.x * vw), y: Math.round(fc.y * vh), w: even(fc.w * vw), h: even(fc.h * vh) }, 1))},format=yuva420p[pc]`);
         g.push(`[${mask}]format=gray,scale=${b.s}:${b.s}[pm]`);
         g.push(`[pc][pm]alphamerge[pa]`);

@@ -7,6 +7,7 @@ import { drawScene, drawVideoLayer, roundRect, sourcePointAt, stickerBox, wrap }
 import { allSfx, autoReplay, autoSfx, autoShakes, autoTeaser, cutTimes, PIP_DEFAULT, replayLength, replayMidpoint, teaserAt, teaserLength } from '../lib/fx';
 import { playSfx, SFX_KINDS } from '../lib/sfx';
 import { analyseClip, closeVideo, detectFacecam, openVideo } from '../lib/faces';
+import { analyseAction } from '../lib/action';
 import { makeFaceZooms, withFaceZooms } from '../lib/facezoom';
 import { outputSize } from '../lib/geometry';
 import { DEFAULT_SPEAKER_COLORS, getTemplate, perLine, TEMPLATES, TITLE_FONT } from '../lib/templates';
@@ -549,6 +550,29 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
         commit({ ...latest.current, speakers: list });
     }
 
+    /** Works out where the action is in these clips (for "Follow the action"). */
+    async function trackAction(ids: string[]) {
+        if (!video) return;
+        setBusy('Finding the action…');
+        let v: HTMLVideoElement | null = null;
+        try {
+            v = await openVideo(video.url);
+            for (let k = 0; k < ids.length; k++) {
+                const c = latest.current.clips.find((x) => x.id === ids[k]);
+                if (!c) continue;
+                if (ids.length > 1) setBusy(`Finding the action: clip ${k + 1} of ${ids.length}…`);
+                const track = await analyseAction(v, c, latest.current.style);
+                commit({ ...latest.current, clips: latest.current.clips.map((x) => (x.id === c.id ? { ...x, actionTrack: track } : x)) });
+            }
+            setBusy('The gameplay now follows the action.');
+        } catch {
+            setBusy('Could not read the video to find the action.');
+        } finally {
+            if (v) closeVideo(v);
+            setTimeout(() => setBusy(''), 2500);
+        }
+    }
+
     async function reframe() {
         if (!video) return;
         setBusy('Finding the speaker…');
@@ -826,6 +850,26 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
                                             <input type="range" min={0} max={1} step={0.01} value={style.cropX} onChange={(e) => setStyle({ cropX: +e.target.value })} className="w-full accent-[var(--color-accent)]" />
                                         </Field>
                                     </>
+                                )}
+                                {(['manual', 'split', 'pip'] as Layout[]).some((l) => style.layout === l || segmentsOf(clip).some((sg) => sg.layout === l)) && (
+                                    <div className="flex flex-col gap-2 rounded-xl bg-white/[0.04] p-3" data-follow-action>
+                                        <Toggle
+                                            label="🎯 Follow the action"
+                                            hint="The gameplay slides to where things move (the car, the chase), instead of staying put. The facecam is ignored."
+                                            checked={!!style.followAction}
+                                            onChange={(on) => {
+                                                setStyle({ followAction: on });
+                                                if (on && !clip.actionTrack?.length) trackAction([clip.id]);
+                                            }}
+                                        />
+                                        {style.followAction && (
+                                            <div className="flex flex-wrap gap-2">
+                                                <button className="tl-btn" disabled={!video} onClick={() => trackAction([clip.id])}>Find the action again</button>
+                                                <button className="tl-btn" disabled={!video} onClick={() => trackAction(project.clips.filter((c) => !c.actionTrack?.length).map((c) => c.id))}>Do it for all clips</button>
+                                            </div>
+                                        )}
+                                        {style.followAction && <p className="text-xs text-muted">While it is on, the position sliders set nothing: the gameplay follows the action.</p>}
+                                    </div>
                                 )}
                                 {style.layout === 'manual' && (
                                     <Field label="Position">
