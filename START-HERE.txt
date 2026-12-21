@@ -1,4 +1,4 @@
-CLIPSMITH - FREE, PRIVATE, ON YOUR OWN COMPUTER
+CLIPHEIST - FREE, PRIVATE, ON YOUR OWN COMPUTER
 ===============================================
 Nothing is put online. No keys or payment needed.
 
@@ -11,16 +11,20 @@ If a black window asks to install "Additional Tools" (Chocolatey/Python), just c
 Restart your computer afterwards.
 
 
-2) START CLIPSMITH
+2) START CLIPHEIST
 ------------------
 Windows: double-click  start-windows.bat
          (if "Windows protected your PC" appears: click More info > Run anyway)
+         TIP: double-click  "Make desktop icon.bat"  once. From then on just
+         double-click the ClipHeist icon on your desktop: it starts by itself and
+         opens in its own app window (no browser tabs). In that window you can
+         also click "Install ClipHeist" in Edge/Chrome's menu to pin it like an app.
 Mac:     open Terminal, type  cd  and a space, drag this folder into the window,
          press Enter, then type  bash start-mac.sh  and press Enter.
 
-The first start installs what it needs (a few minutes). Then your browser opens.
+The first start installs what it needs (a few minutes). Then ClipHeist opens.
 If it doesn't, open Chrome or Edge and go to:  http://localhost:4321/studio
-Keep the black window open while you use the app. Close it to stop.
+Keep the black window open (minimised is fine) while you use the app. Close it to stop.
 
 
 3) MAKE CLIPS (all free)
@@ -56,12 +60,26 @@ Keep the black window open while you use the app. Close it to stop.
    checklist, reminders, find your best posting times, how-to guides.
 
 
+NEW FOR STREAM CLIPS
+--------------------
+- Chat on screen: add your Twitch/YouTube chat replay on the project page, then
+  Editor > Effects > "Chat on screen". The real messages pop up during the clip.
+- Instant replay "Right after the moment": the big moment again in slow-mo, then
+  the clip carries on (Editor > Effects > Instant replay > When).
+- WASTED / BUSTED screens: with Gaming or Rage picked, ClipHeist looks through the
+  picture for GTA's death/arrest screens and makes clips of them too.
+- Follow the action: Editor > Layout > "Follow the action" makes the gameplay
+  slide to where things move (cars, chases) instead of staying put.
+- Hook-first opening, Make it a series (Part 1/2), caption size and position,
+  Best captions for the clips: see the Effects and Captions tabs.
+
+
 TIPS
 ----
 - Use Chrome or Edge.
-- "Caption settings" on the home screen: "Best" (shown when your graphics card
-  can be used) gives the most accurate captions; it downloads about 1 GB once.
-  Without a usable graphics card, "Accurate" is the most accurate choice.
+- "Caption settings" on the home screen: keep "Accurate" and tick "Best captions
+  for the clips" for the most accurate captions (about 1 GB download, once).
+  Fill in "Names and words in this video" so names and game words are spelled right.
 - Exports now use several processor cores at once, so they are much faster.
 - Projects are saved in your browser. To keep editing one later, open it and
   select the same video file again when asked.

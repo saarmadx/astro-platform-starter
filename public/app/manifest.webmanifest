@@ -1,0 +1,14 @@
+{
+  "name": "ClipHeist",
+  "short_name": "ClipHeist",
+  "description": "Turn your streams into Shorts, TikToks and Reels, free and private on your own PC.",
+  "start_url": "/studio",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0e1014",
+  "theme_color": "#0e1014",
+  "icons": [
+    { "src": "/app/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/app/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}

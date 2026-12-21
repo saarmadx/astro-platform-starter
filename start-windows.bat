@@ -33,9 +33,9 @@ if errorlevel 1 (
   exit /b 1
 )
 echo.
-echo  Starting ClipHeist. Your browser will open in a few seconds.
-echo  Keep this window open while you use the app. Close it to stop.
+echo  Starting ClipHeist. It opens in its own window as soon as it is ready.
+echo  Keep this window open (you can minimise it) while you use the app. Close it to stop.
 echo.
-start "" cmd /c "timeout /t 10 >nul & start http://localhost:4321/studio"
+start "" /min cmd /c call "%~dp0scripts\open-app.bat"
 call npm run dev
 pause
