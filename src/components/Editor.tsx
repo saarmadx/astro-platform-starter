@@ -4,7 +4,7 @@ import { projectEvents } from '../lib/audio';
 import { bleepSpans } from '../lib/censor';
 import { buildSrt, displayWords, groupWords } from '../lib/captions';
 import { drawScene, drawVideoLayer, roundRect, sourcePointAt, stickerBox, wrap } from '../lib/draw';
-import { allSfx, autoReplay, autoSfx, autoShakes, autoTeaser, cutTimes, PIP_DEFAULT, replayLength, teaserAt, teaserLength } from '../lib/fx';
+import { allSfx, autoReplay, autoSfx, autoShakes, autoTeaser, cutTimes, PIP_DEFAULT, replayLength, replayMidpoint, teaserAt, teaserLength } from '../lib/fx';
 import { playSfx, SFX_KINDS } from '../lib/sfx';
 import { analyseClip, closeVideo, detectFacecam, openVideo } from '../lib/faces';
 import { makeFaceZooms, withFaceZooms } from '../lib/facezoom';
@@ -91,6 +91,7 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
     const freezeRef = useRef<number | null>(null); // performance.now() when the freeze ending started
     const replayRef = useRef(false); // true while the preview plays the instant replay
     const teaserRef = useRef(false); // true while the preview plays the hook-first opening
+    const midDoneRef = useRef(false); // the "right after the moment" replay already played this time through
     const flashRef = useRef(0); // performance.now() of the rewind flash after the opening
     const lastTimeRef = useRef(0);
     const lastStateRef = useRef(0);
@@ -177,14 +178,24 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
                     if (!r || v.currentTime >= r.end || v.paused) {
                         replayRef.current = false;
                         v.playbackRate = 1;
-                        if (!v.paused) startFreezeOrLoop();
+                        // right after the moment: the clip carries on from where the moment ended
+                        if (r && r.at === 'moment' && replayMidpoint(s.clip) !== null && !v.paused) v.currentTime = r.end + 0.01;
+                        else if (!v.paused) startFreezeOrLoop();
                     }
                 } else if (!v.paused) {
                     const skip = skipCut(s.clip, v.currentTime);
                     if (skip !== v.currentTime) v.currentTime = skip;
-                    if (v.currentTime >= s.clip.end) {
+                    const rm = s.clip.replay;
+                    if (rm && rm.at === 'moment' && replayMidpoint(s.clip) !== null && !midDoneRef.current && v.currentTime >= rm.end - 0.02 && v.currentTime < rm.end + 0.6) {
+                        // replay right after the moment
+                        midDoneRef.current = true;
+                        replayRef.current = true;
+                        v.currentTime = rm.start;
+                        v.playbackRate = rm.speed;
+                    } else if (v.currentTime >= s.clip.end) {
                         const r = s.clip.replay;
-                        if (r && r.end > r.start) {
+                        midDoneRef.current = false;
+                        if (r && r.end > r.start && (r.at !== 'moment' || replayMidpoint(s.clip) === null)) {
                             replayRef.current = true;
                             v.currentTime = r.start;
                             v.playbackRate = r.speed;
@@ -253,7 +264,8 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
                 // the timeline playhead moves every frame without re-rendering; React state updates a few times a second
                 const len = outputDuration(s.clip);
                 const r = s.clip.replay;
-                const outT = freezing !== null ? len + replayLength(s.clip) + freezing * (s.clip.freeze?.seconds ?? 0) : replayRef.current && r ? len + (v.currentTime - r.start) / Math.max(0.1, r.speed) : toOutputClamped(s.clip, v.currentTime);
+                const midAt = replayMidpoint(s.clip);
+                const outT = freezing !== null ? len + replayLength(s.clip) + freezing * (s.clip.freeze?.seconds ?? 0) : replayRef.current && r ? (midAt ?? len) + (v.currentTime - r.start) / Math.max(0.1, r.speed) : toOutputClamped(s.clip, v.currentTime);
                 timelineRef.current?.setPlayhead(outT);
                 const now = performance.now();
                 if (v.paused || now - lastStateRef.current > 200) {
@@ -445,6 +457,7 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
         if (replayRef.current && v) v.playbackRate = 1;
         replayRef.current = false;
         teaserRef.current = false;
+        midDoneRef.current = false;
         if (v) v.currentTime = Math.max(0, Math.min(project.duration, t));
     }
     function togglePlay() {
@@ -1029,7 +1042,7 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
                                 <div className="flex flex-col gap-2 rounded-xl bg-white/[0.04] p-3">
                                     <Toggle
                                         label="Instant replay"
-                                        hint="Replays the funniest moment slowed down and zoomed in, after the clip"
+                                        hint="Replays the funniest moment slowed down and zoomed in, after the clip or right after the moment"
                                         checked={!!clip.replay}
                                         onChange={(on) => editClip({ replay: on ? autoReplay(clip, events) : undefined })}
                                     />
@@ -1043,6 +1056,14 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
                                                     Replay the moment at the playhead
                                                 </button>
                                             </div>
+                                            <Field label="When">
+                                                <Segmented
+                                                    value={clip.replay.at ?? 'end'}
+                                                    onChange={(v) => editClip({ replay: { ...clip.replay!, at: v as 'end' | 'moment' } })}
+                                                    items={[{ id: 'moment', label: '⚡ Right after the moment' }, { id: 'end', label: 'At the end' }]}
+                                                />
+                                                {clip.replay.at === 'moment' && replayMidpoint(clip) === null && <p className="mt-1 text-xs text-amber-200">The moment is too close to the start or end of the clip, so the replay plays at the end.</p>}
+                                            </Field>
                                             <Field label={`Speed: ${Math.round(clip.replay.speed * 100)}%`}>
                                                 <input type="range" min={0.5} max={1} step={0.05} value={clip.replay.speed} onChange={(e) => setClip({ replay: { ...clip.replay!, speed: +e.target.value } })} className="w-full accent-[var(--color-accent)]" />
                                             </Field>

@@ -3,7 +3,7 @@ import { fetchFile, toBlobURL } from '@ffmpeg/util';
 import { bleepSpans } from './censor';
 import { buildAss, captionSize, captionY, displayWords, emojiEvents, groupWords } from './captions';
 import { drawFreezeText, drawHookTitleText, drawReplayBadge, drawSticker, emojiPng, pipBox, pipMaskPngs, textOverlayPng, WATERMARK_CYCLE, WATERMARK_SECONDS, watermarkMargins, watermarkPng, zoomTarget } from './draw';
-import { allShakes, allSfx, allZooms, replayLength, teaserLength } from './fx';
+import { allShakes, allSfx, allZooms, replayLength, replayMidpoint, teaserLength } from './fx';
 import { sfxWav } from './sfx';
 import { chatStates, drawChatBox, type ChatMsg } from './chatOverlay';
 import { coverBox, cropPath, cropWindow, outputSize, posAt, type Box } from './geometry';
@@ -610,14 +610,18 @@ function videoPartCommand(o: RenderOptions, input: string, ws: number, we: numbe
             });
         });
     }
-    const fin = finishing(o, g, inputs, v, n, W, H, ws, freezeHere && tm.freeze ? rel(tm.total) : null, tm);
+    const mid = replayMidpoint(clip);
+    const fin = finishing(o, g, inputs, v, n, W, H, mid !== null && ws >= mid - 0.001 ? ws + tm.replay : ws, freezeHere && tm.freeze ? rel(tm.total) : null, tm);
     return [...inputs, '-filter_complex', g.join(';'), '-map', `[${fin.v}]`, ...encodeArgs(o, partLen, out)];
 }
 
 /** The instant replay: a moment slowed down and zoomed in, played after the clip (then the freeze ending). */
 function replayCommand(o: RenderOptions, input: string, W: number, H: number, out: string): string[] {
     const { clip, style } = o;
-    const tm = timing(clip);
+    const tm0 = timing(clip);
+    const mid = replayMidpoint(clip);
+    // in the middle of the clip the freeze ending belongs to the clip's last piece, not to the replay
+    const tm = mid === null ? tm0 : { ...tm0, freeze: 0 };
     const r = clip.replay!;
     const len = tm.replay + tm.freeze;
     const inputs: string[] = ['-ss', f3(r.start), '-t', f3(r.end - r.start + 0.05), '-i', input];
@@ -639,7 +643,7 @@ function replayCommand(o: RenderOptions, input: string, W: number, H: number, ou
     g.push(`[${v}][${n}:v]overlay=0:0:enable='lt(t,${tm.replay.toFixed(2)})'[vrb]`);
     v = 'vrb';
     n++;
-    const fin = finishing(o, g, inputs, v, n, W, H, tm.total, tm.freeze ? tm.replay : null, tm);
+    const fin = finishing(o, g, inputs, v, n, W, H, mid ?? tm.total, tm.freeze ? tm.replay : null, tm0);
     return [...inputs, '-filter_complex', g.join(';'), '-map', `[${fin.v}]`, ...encodeArgs(o, len, out)];
 }
 
@@ -679,7 +683,16 @@ function audioCommand(o: RenderOptions, input: string, out: string, sfxFiles: { 
         if (tm.replay > 0 && clip.replay) {
             const r = clip.replay;
             g.push(`[0:a]atrim=start=${f3(r.start - clip.start)}:end=${f3(r.end - clip.start)},asetpts=PTS-STARTPTS,atempo=${Math.max(0.5, Math.min(2, r.speed)).toFixed(3)},aresample=48000,aformat=channel_layouts=stereo[arep]`);
-            g.push(`[${a}][arep]concat=n=2:v=0:a=1[awr]`);
+            const mid = replayMidpoint(clip);
+            if (mid === null) g.push(`[${a}][arep]concat=n=2:v=0:a=1[awr]`);
+            else {
+                // right after the moment: clip sound up to there, the replay, then the rest of the clip
+                const at = snap(mid);
+                g.push(`[${a}]asplit=2[am1][am2]`);
+                g.push(`[am1]atrim=end=${f3(at)},asetpts=PTS-STARTPTS[ab1]`);
+                g.push(`[am2]atrim=start=${f3(at)},asetpts=PTS-STARTPTS[ab2]`);
+                g.push(`[ab1][arep][ab2]concat=n=3:v=0:a=1[awr]`);
+            }
             a = 'awr';
         }
     } else {
@@ -783,7 +796,8 @@ async function renderClipNow(o: RenderOptions): Promise<Blob> {
 
     // main part (+ freeze when there's no replay): first split where a part's framing changes,
     // then split long stretches so every processor core gets a piece
-    const mainLen = snap(tm.total + (tm.replay ? 0 : tm.freeze));
+    // the freeze ending rides on the clip's last piece, unless the replay plays at the very end
+    const mainLen = snap(tm.total + (tm.replay && replayMidpoint(clip) === null ? 0 : tm.freeze));
     const runs: { start: number; end: number; key: string }[] = [];
     let acc = 0;
     for (const sg of segmentsOf(clip)) {
@@ -805,7 +819,15 @@ async function renderClipNow(o: RenderOptions): Promise<Blob> {
         }
     }
     bounds[bounds.length - 1] = mainLen;
+    // a replay right after the moment: the clip is cut there and the replay goes in between
+    const mid = replayMidpoint(clip);
+    const midAt = mid === null ? null : snap(mid);
+    if (midAt !== null && !bounds.some((b) => Math.abs(b - midAt) < 1 / FPS)) {
+        bounds.push(midAt);
+        bounds.sort((a, b) => a - b);
+    }
     const nParts = bounds.length - 1;
+    const freezeOnPart = (i: number) => (!tm.replay || midAt !== null) && i === nParts - 1;
     const jobList: { kind: 'part' | 'replay'; i: number }[] = Array.from({ length: nParts }, (_, i) => ({ kind: 'part' as const, i }));
     if (tm.replay) jobList.push({ kind: 'replay', i: nParts });
     const engines = Math.max(1, Math.min(parallelism(), jobList.length));
@@ -849,8 +871,8 @@ async function renderClipNow(o: RenderOptions): Promise<Blob> {
                     const job = jobList[next++];
                     if (job.kind === 'part') {
                         const i = job.i;
-                        parts[i] = await runJob(e, (input) => videoPartCommand(o, input, bounds[i], bounds[i + 1], W, H, !tm.replay && i === nParts - 1, `/part_${i}.mp4`), shiftAss(assets.ass, bounds[i]), `/part_${i}.mp4`, bounds[i + 1] - bounds[i] + (!tm.replay && i === nParts - 1 ? tm.freeze : 0));
-                    } else parts[job.i] = await runJob(e, (input) => replayCommand(o, input, W, H, '/replay.mp4'), null, '/replay.mp4', tm.replay + tm.freeze);
+                        parts[i] = await runJob(e, (input) => videoPartCommand(o, input, bounds[i], bounds[i + 1], W, H, freezeOnPart(i), `/part_${i}.mp4`), shiftAss(assets.ass, bounds[i]), `/part_${i}.mp4`, bounds[i + 1] - bounds[i] + (freezeOnPart(i) ? tm.freeze : 0));
+                    } else parts[job.i] = await runJob(e, (input) => replayCommand(o, input, W, H, '/replay.mp4'), null, '/replay.mp4', tm.replay + (midAt === null ? tm.freeze : 0));
                 }
             })
         );
@@ -859,8 +881,9 @@ async function renderClipNow(o: RenderOptions): Promise<Blob> {
         const { ff, input } = await mountOn(0, o.file);
         const sfx: { path: string; at: number }[] = [];
         for (const [i, s] of allSfx(clip).entries()) {
-            const at = toOutput(clip, s.t);
+            let at = toOutput(clip, s.t);
             if (at === null) continue;
+            if (midAt !== null && at >= midAt) at += tm.replay; // after a mid replay, sounds come that much later
             const path = `/sfx_${i}.wav`;
             await ff.writeFile(path, await sfxWav(s.kind));
             sfx.push({ path, at });
@@ -876,9 +899,11 @@ async function renderClipNow(o: RenderOptions): Promise<Blob> {
             if (code !== 0) throw new Error('Could not process the sound. Try turning off the bleep, sound effects or music, then export again.');
         }
         const list: string[] = [];
-        for (let i = 0; i < parts.length; i++) {
-            await ff.writeFile(`/join_${i}.mp4`, parts[i]);
-            list.push(`file '/join_${i}.mp4'`);
+        // join order: the clip's pieces, with the replay at the end or right after the moment
+        const order = midAt === null ? parts.map((_, i) => i) : [...Array.from({ length: nParts }, (_, i) => i).filter((i) => bounds[i] < midAt - 0.001), nParts, ...Array.from({ length: nParts }, (_, i) => i).filter((i) => bounds[i] >= midAt - 0.001)];
+        for (let k = 0; k < order.length; k++) {
+            await ff.writeFile(`/join_${k}.mp4`, parts[order[k]]);
+            list.push(`file '/join_${k}.mp4'`);
         }
         await ff.writeFile('/join.txt', new TextEncoder().encode(list.join('\n')));
         const out = '/out.mp4';

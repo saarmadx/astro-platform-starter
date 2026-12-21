@@ -53,7 +53,7 @@ export type Clip = {
     /** screen shakes / flashes (absolute source times) */
     shakes?: { t: number; kind: 'shake' | 'flash' | 'both' }[];
     /** replay a moment slowed down after the clip */
-    replay?: { start: number; end: number; speed: number };
+    replay?: { start: number; end: number; speed: number; /** 'moment': right after the moment instead of after the clip */ at?: 'end' | 'moment' };
     /** hook-first opening: this peak moment (source times, inside the clip) plays first, then a quick
      *  rewind flash, then the clip from the start */
     teaser?: { start: number; end: number };

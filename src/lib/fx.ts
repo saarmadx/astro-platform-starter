@@ -110,3 +110,20 @@ export function teaserAt(clip: Clip, t: number, len: number): { start: number; e
     if (end - start < 1) start = Math.max(seg.start, end - 1);
     return { start, end };
 }
+
+/** Where a "right after the moment" replay goes in the finished clip (seconds), or null for the usual end. */
+export function replayMidpoint(clip: Clip): number | null {
+    const r = clip.replay;
+    if (!r || r.at !== 'moment' || !(r.end > r.start)) return null;
+    const segs = keptSegments(clip);
+    let acc = 0;
+    for (const s of segs) {
+        if (r.end >= s.start && r.end <= s.end) {
+            const p = acc + (r.end - s.start);
+            const total = segs.reduce((a, x) => a + x.end - x.start, 0);
+            return p > 0.5 && p < total - 0.5 ? p : null;
+        }
+        acc += s.end - s.start;
+    }
+    return null;
+}
