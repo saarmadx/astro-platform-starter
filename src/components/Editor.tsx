@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Captions as CaptionsIcon, ChevronLeft, ChevronRight, Download, Image as ImageIcon, LayoutPanelTop, Layers, Play, Send, Sparkles } from 'lucide-react';
+import { ArrowLeft, Captions as CaptionsIcon, ChevronLeft, ChevronRight, Download, Flame, Image as ImageIcon, LayoutPanelTop, Layers, Play, Send, Sparkles } from 'lucide-react';
 import { projectEvents } from '../lib/audio';
 import { bleepSpans } from '../lib/censor';
-import { buildSrt, displayWords, groupWords } from '../lib/captions';
+import { buildSrt, displayWords, groupWords, type DWord } from '../lib/captions';
 import { drawScene, drawVideoLayer, roundRect, sourcePointAt, stickerBox, wrap } from '../lib/draw';
 import { allSfx, autoReplay, autoSfx, autoShakes, autoTeaser, cutTimes, PIP_DEFAULT, replayLength, replayMidpoint, teaserAt, teaserLength } from '../lib/fx';
 import { playSfx, SFX_KINDS } from '../lib/sfx';
@@ -623,13 +623,12 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
         <div className="ed-root">
             <header className="ed-header">
                 <button className="ed-hbtn" onClick={onBack} title="Back to all clips" aria-label="Back to all clips"><ArrowLeft size={17} /></button>
-                <span className="ed-logo">✂</span>
-                <div className="ed-hsep" />
-                {!project.options.captionsOnly && <span className={`rounded-md px-1.5 py-0.5 text-xs font-extrabold ${scoreTone(clip.score)}`} title="Virality score">{clip.score}</span>}
-                <input className="ed-title" value={clip.title} onChange={(e) => setClip({ title: e.target.value })} aria-label="Clip title" />
-                <span className="hidden truncate text-xs text-white/40 xl:inline">{project.name}</span>
+                <div className="flex min-w-0 grow flex-col pl-1">
+                    <input className="ed-title" value={clip.title} onChange={(e) => setClip({ title: e.target.value })} aria-label="Clip title" />
+                    <span className="hidden truncate px-2 text-xs font-semibold text-muted sm:block">{project.name} · clip {idx + 1} of {ordered.length}</span>
+                </div>
+                {!project.options.captionsOnly && <span className="hidden shrink-0 items-center gap-1 rounded-lg bg-accent/12 px-2 py-1 text-[13px] font-extrabold text-accent sm:inline-flex" title="Viral score"><Flame size={13} />{clip.score}</span>}
                 <div className="ml-auto flex items-center gap-1.5">
-                    <span className="hidden text-xs text-white/40 sm:inline">Clip {idx + 1} of {ordered.length}</span>
                     <button className="ed-hbtn" disabled={idx <= 0} onClick={() => onSelectClip(ordered[idx - 1].id)} title="Previous clip" aria-label="Previous clip"><ChevronLeft size={17} /></button>
                     <button className="ed-hbtn" disabled={idx >= ordered.length - 1} onClick={() => onSelectClip(ordered[idx + 1].id)} title="Next clip" aria-label="Next clip"><ChevronRight size={17} /></button>
                     <button className="ed-export" onClick={() => setTab('export')}><Download size={15} /> Export</button>
@@ -648,11 +647,19 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
             )}
 
             <div className="ed-main">
+                <TranscriptPanel
+                    groups={groups}
+                    clip={clip}
+                    time={time}
+                    chat={project.chat?.messages}
+                    onSeek={(t) => { seek(t); setTime(t); }}
+                    onEdit={(i) => setSelection({ type: 'caption', i })}
+                />
                 {/* program monitor */}
                 <section className="ed-monitor">
                     <div className="ed-monitor-bar">
-                        <span className="font-semibold text-white/70">Program</span>
-                        <span className="text-white/35">{style.aspect} · {outLen.toFixed(1)}s</span>
+                        <span className="font-bold text-white/75">Preview</span>
+                        <span className="font-semibold text-white/40 tabular-nums">{style.aspect} · {outLen.toFixed(1)}s</span>
                     </div>
                     <div className="ed-stage">
                     <div className="ed-frame" style={{ aspectRatio: `${preview.W} / ${preview.H}` }}>
@@ -719,15 +726,15 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
                     <div className="ed-tabs" role="tablist">
                         {TABS.map((t) => (
                             <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => { setTab(t.id); if (t.id === 'layout') selectPartHere(); }} className={`ed-tab ${tab === t.id ? 'ed-tab-on' : ''}`}>
-                                <t.icon size={15} />
+                                <t.icon size={17} />
                                 <span>{t.label}</span>
                             </button>
                         ))}
                     </div>
-                    <div className="ed-panel">
+                    <div className="ed-panel fade-in" key={tab}>
                         {tab === 'captions' && (
                             <>
-                                <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 xl:grid-cols-6">
+                                <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
                                     {TEMPLATES.map((t) => (
                                         <TemplateSwatch key={t.id} template={t} highlight={t.id === style.template ? style.highlight : t.defaultHighlight} selected={style.template === t.id} onClick={() => setStyle({ template: t.id, highlight: t.defaultHighlight })} />
                                     ))}
@@ -2044,5 +2051,96 @@ function SeriesSplit({ clip, words, onSplit }: { clip: Clip; words: Word[]; onSp
                 </div>
             )}
         </div>
+    );
+}
+
+/** The clip's words, like a script: click a word to jump there, double-click to fix it. Chat replay in a second tab. */
+function TranscriptPanel({ groups, clip, time, chat, onSeek, onEdit }: { groups: DWord[][]; clip: Clip; time: number; chat?: { t: number; text: string; user?: string }[]; onSeek: (t: number) => void; onEdit: (i: number) => void }) {
+    const [tab, setTab] = useState<'words' | 'chat'>('words');
+    const box = useRef<HTMLDivElement>(null);
+    // caption groups joined into readable lines (a new line after a sentence or ~10 words)
+    const lines = useMemo(() => {
+        const out: { start: number; items: { w: DWord; g: number }[] }[] = [];
+        let cur: { start: number; items: { w: DWord; g: number }[] } | null = null;
+        groups.forEach((g, gi) =>
+            g.forEach((w) => {
+                if (!cur) cur = { start: w.start, items: [] };
+                cur.items.push({ w, g: gi });
+                if (cur.items.length >= 10 || /[.!?]$/.test(w.text)) {
+                    out.push(cur);
+                    cur = null;
+                }
+            })
+        );
+        if (cur) out.push(cur);
+        return out;
+    }, [groups]);
+    const msgs = useMemo(() => (chat ?? []).filter((m) => m.t >= clip.start - 5 && m.t <= clip.end).slice(0, 400), [chat, clip.start, clip.end]);
+    const nowLine = lines.findIndex((l, i) => time >= l.start && (i === lines.length - 1 || time < lines[i + 1].start));
+    // keep the spoken line in view while playing
+    useEffect(() => {
+        const el = box.current?.querySelector<HTMLElement>(`[data-line="${nowLine}"]`);
+        if (el && box.current) {
+            const b = box.current.getBoundingClientRect();
+            const r = el.getBoundingClientRect();
+            if (r.top < b.top + 8 || r.bottom > b.bottom - 8) box.current.scrollTo({ top: box.current.scrollTop + r.top - b.top - b.height / 3, behavior: 'smooth' });
+        }
+    }, [nowLine]);
+    const out = (t: number) => {
+        const o = Math.max(0, toOutputClamped(clip, t));
+        return `${Math.floor(o / 60)}:${String(Math.floor(o % 60)).padStart(2, '0')}`;
+    };
+    return (
+        <aside className="ed-transcript" data-transcript>
+            <div className="flex gap-1 px-3 pt-3">
+                <button className={`rounded-lg px-3 py-1.5 text-[13px] font-bold transition ${tab === 'words' ? 'bg-raised text-white' : 'text-muted hover:text-white'}`} onClick={() => setTab('words')}>Transcript</button>
+                {chat && chat.length > 0 && <button className={`rounded-lg px-3 py-1.5 text-[13px] font-bold transition ${tab === 'chat' ? 'bg-raised text-white' : 'text-muted hover:text-white'}`} onClick={() => setTab('chat')}>Chat</button>}
+            </div>
+            <div ref={box} className="min-h-0 grow overflow-y-auto px-4 py-3">
+                {tab === 'words' ? (
+                    lines.length ? (
+                        <div className="flex flex-col gap-3.5">
+                            {lines.map((l, li) => (
+                                <div key={li} data-line={li} className="flex gap-3 text-[14px] leading-[1.65]">
+                                    <button className="w-9 shrink-0 pt-[3px] text-left text-xs font-bold text-white/30 tabular-nums transition hover:text-white" onClick={() => onSeek(l.start)}>{out(l.start)}</button>
+                                    <p className={li < nowLine ? 'text-white/90' : li === nowLine ? 'text-white' : 'text-white/55'}>
+                                        {l.items.map(({ w, g }, k) => {
+                                            const on = time >= w.start && time < w.end;
+                                            return (
+                                                <span key={k}>
+                                                    <span
+                                                        role="button"
+                                                        tabIndex={-1}
+                                                        title="Click to jump here, double-click to fix the words"
+                                                        onClick={() => onSeek(w.start + 0.01)}
+                                                        onDoubleClick={() => onEdit(g)}
+                                                        className={`cursor-pointer rounded-[4px] transition-colors duration-100 ${on ? 'bg-accent font-bold text-ink' : 'hover:bg-white/10'}`}
+                                                    >
+                                                        {w.text}
+                                                    </span>{' '}
+                                                </span>
+                                            );
+                                        })}
+                                    </p>
+                                </div>
+                            ))}
+                        </div>
+                    ) : (
+                        <p className="text-sm text-muted">No words in this clip yet.</p>
+                    )
+                ) : (
+                    <div className="flex flex-col gap-1.5 text-[13px]">
+                        {msgs.map((m, i) => (
+                            <button key={i} className={`flex gap-2 rounded-md px-1 text-left transition hover:bg-white/5 ${m.t <= time ? '' : 'opacity-45'}`} onClick={() => onSeek(Math.max(clip.start, m.t))}>
+                                <span className="w-9 shrink-0 text-xs font-bold text-white/30 tabular-nums">{m.t < clip.start ? '–' : out(m.t)}</span>
+                                <span className="min-w-0"><b className="font-bold text-accent/90">{m.user ?? 'chat'}</b> <span className="text-white/80">{m.text}</span></span>
+                            </button>
+                        ))}
+                        {!msgs.length && <p className="text-sm text-muted">No chat messages during this clip.</p>}
+                    </div>
+                )}
+            </div>
+            {tab === 'words' && <p className="mx-3 mb-3 rounded-xl border border-line bg-surface px-3 py-2.5 text-xs leading-relaxed text-muted"><b className="text-white">Click a word</b> to jump there. <b className="text-white">Double-click</b> to fix the words.</p>}
+        </aside>
     );
 }

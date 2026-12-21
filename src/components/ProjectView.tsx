@@ -16,7 +16,8 @@ import type { Brand, ContentMode, Picker, Project } from '../lib/types';
 import { MODES, PICKERS } from './Home';
 import { MODE_LABEL, modesOf } from '../lib/modes';
 import type { LoadedVideo } from './Studio';
-import { Bar, fmt, scoreTone } from './ui';
+import { fmt, scoreTone } from './ui';
+import { ArrowLeft, Clapperboard, Download, Pencil, Play, RefreshCw } from 'lucide-react';
 
 type Props = {
     project: Project;
@@ -32,6 +33,7 @@ type Props = {
     onChange: (p: Project) => void;
     onPaste: (answer: string) => Promise<void>;
     onSwitchCaptions: () => void;
+    onBack?: () => void;
 };
 
 export function saveBlob(blob: Blob, name: string) {
@@ -52,7 +54,7 @@ function lastStep(id: string): string {
 
 export const safeName = (t: string) => t.replace(/[^\w\- ]+/g, '').trim().slice(0, 60) || 'clip';
 
-export default function ProjectView({ project, video, progress, error, brand, onOpenClip, onAttach, onRegenerate, onRecaption, onDelete, onChange, onPaste, onSwitchCaptions }: Props) {
+export default function ProjectView({ project, video, progress, error, brand, onOpenClip, onAttach, onRegenerate, onRecaption, onDelete, onChange, onPaste, onSwitchCaptions, onBack }: Props) {
     const [sort, setSort] = useState<'score' | 'time'>('score');
     // "Export all" adds every clip to the shared export queue; this shows how far that batch is
     const jobs = useExportJobs();
@@ -72,6 +74,29 @@ export default function ProjectView({ project, video, progress, error, brand, on
     const [redoOpen, setRedoOpen] = useState(false);
 
     const clips = useMemo(() => [...project.clips].sort((a, b) => (sort === 'score' ? b.score - a.score : a.start - b.start)), [project.clips, sort]);
+    const [filter, setFilter] = useState('');
+    const categories = useMemo(() => {
+        const m = new Map<string, number>();
+        for (const c of project.clips) if (c.category) m.set(c.category, (m.get(c.category) ?? 0) + 1);
+        return [...m.entries()].sort((a, b) => b[1] - a[1]);
+    }, [project.clips]);
+    const shown = filter ? clips.filter((c) => c.category === filter) : clips;
+    const [reelStart, setReelStart] = useState(0);
+
+    function exportOne(clip: Project['clips'][number], i: number) {
+        if (!video || !project.transcript) return;
+        const prefs = loadExportPrefs();
+        const words = project.transcript.words;
+        enqueueExport({
+            label: clip.title || `Clip ${i + 1}`,
+            projectId: project.id,
+            clipId: clip.id,
+            filename: `${safeName(clip.title)}.mp4`,
+            save: saveBlob,
+            run: (onProgress) =>
+                renderClip({ file: video.file, clip, words, style: project.style, brand, quality: prefs.quality, fps: prefs.fps, videoWidth: project.width, videoHeight: project.height, speakers: project.speakers, music: project.music, chat: project.chat?.messages, onProgress })
+        });
+    }
 
     function exportAll() {
         if (!video || !project.transcript) return;
@@ -100,34 +125,67 @@ export default function ProjectView({ project, video, progress, error, brand, on
         );
     }
 
+    const thumbBox = project.style.aspect === '16:9' ? 'w-full sm:w-[260px] aspect-video' : project.style.aspect === '1:1' ? 'w-[150px] sm:w-[190px] aspect-square' : 'w-[120px] sm:w-[150px] aspect-[9/16]';
     return (
         <div className="flex flex-col gap-6">
-            <div className="flex flex-wrap items-end justify-between gap-4">
-                <div className="min-w-0">
-                    <input
-                        className="w-full bg-transparent text-2xl font-bold outline-none focus:underline"
-                        value={project.name}
-                        onChange={(e) => onChange({ ...project, name: e.target.value })}
-                        aria-label="Project name"
-                    />
-                    <p className="text-sm text-muted">
-                        {fmt(project.duration)} source · {project.clips.length} clips · {project.style.aspect}
-                    </p>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                    <div className="flex rounded-xl bg-white/[0.05] p-1 text-sm">
-                        {(['score', 'time'] as const).map((s) => (
-                            <button key={s} onClick={() => setSort(s)} className={`rounded-lg px-3 py-1 ${sort === s ? 'bg-white/15' : 'text-muted'}`}>
-                                {s === 'score' ? 'Best first' : 'In order'}
+            <div className="flex flex-col gap-5">
+                <div className="flex flex-wrap items-end justify-between gap-4">
+                    <div className="min-w-0 grow">
+                        {onBack && (
+                            <button onClick={onBack} className="mb-2 inline-flex items-center gap-1.5 text-sm font-semibold text-muted transition hover:text-white">
+                                <ArrowLeft size={14} /> All projects
                             </button>
-                        ))}
+                        )}
+                        <input
+                            className="w-full rounded-lg bg-transparent text-[28px] leading-tight font-extrabold tracking-[-0.025em] outline-none transition focus:bg-white/[0.04]"
+                            value={project.name}
+                            onChange={(e) => onChange({ ...project, name: e.target.value })}
+                            aria-label="Project name"
+                        />
+                        <p className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-sm font-medium text-muted">
+                            <span>{fmt(project.duration)} video</span>
+                            <span>{project.clips.length} clips</span>
+                            <span>{project.style.aspect}</span>
+                            {project.chat && <span>💬 {project.chat.messages?.length ?? 0} chat messages</span>}
+                        </p>
                     </div>
+                    <div className="flex flex-wrap gap-2">
+                        <button className="btn-ghost h-10" disabled={busy || !video} onClick={() => onRegenerate(project.options)}>
+                            <RefreshCw size={15} /> Find new clips
+                        </button>
+                        <button className="btn-ghost h-10" disabled={!video || clips.length < 2} onClick={() => setCompile(true)} title="Join your best clips into one video">
+                            <Clapperboard size={15} /> Compilation
+                        </button>
+                        <button className="btn-ghost h-10" disabled={!video || clips.length === 0} onClick={() => { setReelStart(0); setReel(true); }}>
+                            <Play size={15} /> Watch all
+                        </button>
+                        <button className="btn-accent h-10 !rounded-[10px] !py-0 text-sm" disabled={busy || !video || !!batch || clips.length === 0} onClick={exportAll}>
+                            <Download size={15} />
+                            {batch ? `Exporting ${batch.i + 1}/${batch.n} · ${Math.round(batch.ratio * 100)}%` : `Export all (${loadExportPrefs().quality}p)`}
+                        </button>
+                    </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 border-b border-line pb-4">
+                    {categories.length > 0 && (
+                        <>
+                            <button onClick={() => setFilter('')} className={`h-8 rounded-full border px-3.5 text-[13px] font-bold transition ${!filter ? 'border-white bg-white text-ink' : 'border-line2 text-muted hover:text-white'}`}>
+                                All <span className="opacity-60">{project.clips.length}</span>
+                            </button>
+                            {categories.map(([cat, n]) => (
+                                <button key={cat} onClick={() => setFilter(filter === cat ? '' : cat)} className={`h-8 rounded-full border px-3.5 text-[13px] font-bold transition ${filter === cat ? 'border-white bg-white text-ink' : 'border-line2 text-muted hover:text-white'}`}>
+                                    {catIcon(cat)} {cat} <span className="opacity-60">{n}</span>
+                                </button>
+                            ))}
+                            <span className="mx-1 hidden h-5 w-px bg-line2 sm:block" />
+                        </>
+                    )}
                     <ModesMenu
                         modes={modesOf(project.options)}
                         onChange={(ms) => onChange({ ...project, options: { ...project.options, mode: ms[0], modes: ms } })}
                     />
                     <select
-                        className="input !w-auto !py-2 text-sm"
+                        className="input h-8 !w-auto !rounded-full !py-0 text-[13px] font-semibold"
                         value={project.options.picker ?? 'laughs'}
                         onChange={(e) => onChange({ ...project, options: { ...project.options, picker: e.target.value as Picker } })}
                         aria-label="How to pick clips"
@@ -138,12 +196,9 @@ export default function ProjectView({ project, video, progress, error, brand, on
                             </option>
                         ))}
                     </select>
-                    <button className="btn-ghost" disabled={busy || !video} onClick={() => onRegenerate(project.options)}>
-                        Find new clips
-                    </button>
                     <div className="relative">
                         <button
-                            className="btn-ghost"
+                            className="inline-flex h-8 items-center gap-1.5 rounded-full border border-line2 px-3.5 text-[13px] font-semibold transition hover:border-white/30 disabled:opacity-40"
                             disabled={busy || !video || !project.transcript || project.status !== 'ready'}
                             title="Makes the captions again with the improved timing and the Accurate setting. Your clips and edits stay."
                             onClick={() => setRedoOpen(!redoOpen)}
@@ -151,7 +206,9 @@ export default function ProjectView({ project, video, progress, error, brand, on
                             🔁 Redo captions
                         </button>
                         {redoOpen && (
-                            <div className="absolute top-full left-0 z-30 mt-1 flex w-72 flex-col gap-1 rounded-xl border border-white/10 bg-[#1b1e25] p-2 shadow-2xl">
+                            <>
+                            <div className="fixed inset-0 z-20" onClick={() => setRedoOpen(false)} />
+                            <div className="rise-in absolute top-full left-0 z-30 mt-1.5 flex w-72 flex-col gap-1 rounded-xl border border-line2 bg-raised p-2 shadow-2xl">
                                 <button className="rounded-lg px-3 py-2 text-left hover:bg-white/10" disabled={clips.length === 0} onClick={() => { setRedoOpen(false); onRecaption('clips'); }}>
                                     <span className="block text-sm font-bold">⚡ Just the clips (fast)</span>
                                     <span className="block text-xs text-muted">Accurate captions for your clips only. Much faster on long videos.</span>
@@ -166,15 +223,10 @@ export default function ProjectView({ project, video, progress, error, brand, on
                                 </button>
                                 <p className="px-3 pb-1 text-[11px] text-muted">Your clips and edits stay. Words you fixed by hand in those parts need fixing again.</p>
                             </div>
+                            </>
                         )}
                     </div>
-                    <button className="btn-ghost" disabled={!video || clips.length === 0} onClick={() => setReel(true)}>
-                        ▶ Watch all
-                    </button>
-                    <button className="btn-ghost" disabled={!video || clips.length < 2} onClick={() => setCompile(true)} title="Join your best clips into one video">
-                        🎬 Compilation
-                    </button>
-                    <label className="btn-ghost cursor-pointer" title="Add the stream's chat replay to find moments where chat exploded">
+                    <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-line2 px-3.5 text-[13px] font-semibold transition hover:border-white/30" title="Add the stream's chat replay to find moments where chat exploded">
                         💬 {project.chat ? 'Chat added' : 'Add chat'}
                         <input
                             type="file"
@@ -193,9 +245,13 @@ export default function ProjectView({ project, video, progress, error, brand, on
                             }}
                         />
                     </label>
-                    <button className="btn-accent !py-2 text-sm" disabled={busy || !video || !!batch || clips.length === 0} onClick={exportAll}>
-                        {batch ? `Exporting ${batch.i + 1}/${batch.n} · ${Math.round(batch.ratio * 100)}%` : `Export all (${loadExportPrefs().quality}p)`}
-                    </button>
+                    <div className="ml-auto flex rounded-[10px] border border-line bg-surface p-[3px] text-[13px]">
+                        {(['score', 'time'] as const).map((s) => (
+                            <button key={s} onClick={() => setSort(s)} className={`rounded-[7px] px-3 py-1 font-bold transition ${sort === s ? 'bg-line2 text-white' : 'text-muted hover:text-white'}`}>
+                                {s === 'score' ? 'Best first' : 'In order'}
+                            </button>
+                        ))}
+                    </div>
                 </div>
             </div>
 
@@ -247,32 +303,74 @@ export default function ProjectView({ project, video, progress, error, brand, on
             {project.status === 'awaiting-paste' && project.transcript && !progress && <PastePanel project={project} onPaste={onPaste} />}
             {chatMsg && <p className="rounded-lg bg-sky-500/10 px-3 py-2 text-sm text-sky-100">{chatMsg}</p>}
             {compile && video && <CompilationMaker project={project} clips={clips} video={video} brand={brand} onClose={() => setCompile(false)} />}
-            {reel && video && <ReelPreview project={project} clips={clips} video={video} brand={brand} onClose={() => setReel(false)} onOpen={onOpenClip} />}
+            {reel && video && <ReelPreview project={project} clips={clips} start={reelStart} video={video} brand={brand} onClose={() => setReel(false)} onOpen={onOpenClip} />}
 
             {(error || batchError) && <p className="rounded-lg bg-red-500/15 px-3 py-2 text-sm text-red-200">{error || batchError}</p>}
 
-            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                {clips.map((c, i) => (
-                    <button key={c.id} onClick={() => onOpenClip(c.id)} className="panel group flex flex-col overflow-hidden text-left transition hover:border-accent/50">
-                        <div className={`relative overflow-hidden bg-black ${project.style.aspect === '16:9' ? 'aspect-video' : project.style.aspect === '1:1' ? 'aspect-square' : 'aspect-[9/12]'}`}>
-                            {c.thumb ? <img src={c.thumb} alt="" className="h-full w-full object-cover transition group-hover:scale-105" /> : <div className="h-full w-full animate-pulse bg-white/5" />}
-                            <span className={`absolute top-3 left-3 rounded-lg px-2 py-1 text-sm font-extrabold ${scoreTone(c.score)}`}>{c.score}</span>
-                            <span className="absolute right-3 bottom-3 rounded-md bg-black/70 px-1.5 py-0.5 text-xs font-semibold tabular-nums">{fmt(outputDuration(c))}</span>
-                            <span className="absolute bottom-3 left-3 rounded-md bg-black/70 px-1.5 py-0.5 text-xs text-white/80">#{i + 1}</span>
-                            {c.category && <span className="absolute top-3 right-3 rounded-md bg-black/70 px-2 py-1 text-xs font-semibold">{c.category}</span>}
-                        </div>
-                        <div className="flex grow flex-col gap-2 p-4">
-                            <p className="leading-snug font-semibold">{c.title}</p>
-                            <p className="line-clamp-2 text-sm text-muted">“{c.hook}”</p>
-                            <div className="mt-auto flex flex-col gap-1 pt-2">
-                                <Bar label="Hook" value={c.subscores.hook} />
-                                <Bar label="Flow" value={c.subscores.flow} />
-                                <Bar label={c.category === 'Funny' ? 'Funny' : 'Value'} value={c.subscores.value} />
-                                <Bar label="Shareable" value={c.subscores.shareability} />
+            <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+                {shown.map((c, i) => {
+                    const job = jobs.find((j) => j.clipId === c.id && j.projectId === project.id && (j.status === 'waiting' || j.status === 'rendering'));
+                    const rank = clips.indexOf(c);
+                    return (
+                        <div
+                            key={c.id}
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => onOpenClip(c.id)}
+                            onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget && (e.preventDefault(), onOpenClip(c.id))}
+                            className="panel group rise-in flex cursor-pointer gap-4 p-3.5 text-left transition duration-200 hover:border-white/25 sm:gap-5"
+                            style={{ animationDelay: `${Math.min(i, 8) * 30}ms` }}
+                        >
+                            <div className={`relative shrink-0 self-start overflow-hidden rounded-[10px] bg-black ${thumbBox}`}>
+                                {c.thumb ? <img src={c.thumb} alt="" className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.04]" /> : <div className="h-full w-full animate-pulse bg-white/5" />}
+                                <span className="absolute inset-0 grid place-items-center opacity-0 transition duration-200 group-hover:opacity-100">
+                                    <span className="grid size-11 place-items-center rounded-full bg-white/90 text-ink shadow-xl"><Pencil size={17} /></span>
+                                </span>
+                                <span className="absolute bottom-2 left-2 rounded-md bg-black/75 px-1.5 py-0.5 text-[11px] font-bold text-white/85">#{rank + 1}</span>
+                                <span className="absolute right-2 bottom-2 rounded-md bg-black/75 px-1.5 py-0.5 text-[11px] font-bold tabular-nums">{fmt(outputDuration(c))}</span>
+                            </div>
+                            <div className="flex min-w-0 grow flex-col">
+                                <div className="flex items-center gap-3">
+                                    <span className={`text-[38px] leading-none font-extrabold tracking-[-0.04em] tabular-nums ${scoreText(c.score)}`}>
+                                        {c.score}
+                                        <small className="ml-0.5 text-[15px] font-bold tracking-normal text-white/30">/100</small>
+                                    </span>
+                                    <span className="text-xs leading-tight font-semibold text-muted">
+                                        <b className="block text-[13px] text-white">Viral score</b>
+                                        {c.score >= 90 ? 'Top clip' : c.score >= 85 ? 'Strong' : c.score >= 70 ? 'Good' : 'Okay'}
+                                    </span>
+                                </div>
+                                <p className="mt-3 line-clamp-2 text-base leading-snug font-extrabold tracking-[-0.01em]">{c.title}</p>
+                                <div className="mt-2 flex flex-wrap gap-1.5 text-xs font-bold">
+                                    {c.category && <span className="rounded-md bg-rose-400/15 px-2 py-0.5 text-rose-100">{catIcon(c.category)} {c.category}</span>}
+                                    <span className="rounded-md bg-raised px-2 py-0.5 text-muted tabular-nums">{fmt(c.start)} – {fmt(c.end)}</span>
+                                </div>
+                                {(c.reason || c.hook) && (
+                                    <p className="mt-2.5 line-clamp-2 text-[13px] leading-relaxed text-muted">
+                                        {c.reason ? <><b className="font-bold text-white">Why it works:</b> {c.reason}</> : <>“{c.hook}”</>}
+                                    </p>
+                                )}
+                                <div className="mt-auto grid grid-cols-4 gap-2 pt-3">
+                                    <Sub label="Hook" value={c.subscores.hook} />
+                                    <Sub label="Flow" value={c.subscores.flow} />
+                                    <Sub label={c.category === 'Funny' ? 'Funny' : 'Value'} value={c.subscores.value} />
+                                    <Sub label="Shareable" value={c.subscores.shareability} />
+                                </div>
+                                <div className="mt-3 flex flex-wrap gap-2" onClick={(e) => e.stopPropagation()}>
+                                    <button className="btn-accent h-9 !rounded-[10px] !px-4 !py-0 text-[13px]" onClick={() => onOpenClip(c.id)}>
+                                        <Pencil size={14} /> Edit
+                                    </button>
+                                    <button className="btn-ghost h-9 !py-0 text-[13px]" disabled={!video || !project.transcript || !!job} onClick={() => exportOne(c, rank)} data-export-one>
+                                        <Download size={14} /> {job ? (job.status === 'waiting' ? 'Waiting…' : `Exporting ${Math.round((job.progress ?? 0) * 100)}%`) : 'Export'}
+                                    </button>
+                                    <button className="btn-ghost h-9 !py-0 text-[13px]" disabled={!video} onClick={() => { setReelStart(Math.max(0, rank)); setReel(true); }}>
+                                        <Play size={14} /> Watch
+                                    </button>
+                                </div>
                             </div>
                         </div>
-                    </button>
-                ))}
+                    );
+                })}
             </div>
 
             {project.status === 'ready' && clips.length === 0 && <p className="text-muted">No clips yet.</p>}
@@ -377,8 +475,8 @@ function PastePanel({ project, onPaste }: { project: Project; onPaste: (answer: 
 }
 
 /** Plays every clip back to back, like scrolling Shorts. */
-function ReelPreview({ project, clips, video, brand, onClose, onOpen }: { project: Project; clips: Project['clips']; video: LoadedVideo; brand: Brand; onClose: () => void; onOpen: (id: string) => void }) {
-    const [i, setI] = useState(0);
+function ReelPreview({ project, clips, start = 0, video, brand, onClose, onOpen }: { project: Project; clips: Project['clips']; start?: number; video: LoadedVideo; brand: Brand; onClose: () => void; onOpen: (id: string) => void }) {
+    const [i, setI] = useState(() => Math.min(start, Math.max(0, clips.length - 1)));
     const vRef = useRef<HTMLVideoElement>(null);
     const cRef = useRef<HTMLCanvasElement>(null);
     const logo = useMemo(() => {
@@ -561,7 +659,7 @@ function ModesMenu({ modes, onChange }: { modes: ContentMode[]; onChange: (m: Co
     const toggle = (m: ContentMode) => onChange(modes.includes(m) ? (modes.length > 1 ? modes.filter((x) => x !== m) : modes) : [...modes, m]);
     return (
         <div className="relative">
-            <button className="input !w-auto !py-2 text-left text-sm" onClick={() => setOpen(!open)} aria-label="Type of moments to find" aria-expanded={open}>
+            <button className="inline-flex h-8 items-center gap-1 rounded-full border border-line2 bg-raised px-3.5 text-left text-[13px] font-semibold transition hover:border-white/30" onClick={() => setOpen(!open)} aria-label="Type of moments to find" aria-expanded={open}>
                 {modes.map((m) => MODE_LABEL[m]).join(' + ')} ▾
             </button>
             {open && (
@@ -579,6 +677,36 @@ function ModesMenu({ modes, onChange }: { modes: ContentMode[]; onChange: (m: Co
                     </div>
                 </>
             )}
+        </div>
+    );
+}
+
+function scoreText(score: number) {
+    return score >= 85 ? 'text-accent' : score >= 70 ? 'text-amber-300' : 'text-white';
+}
+
+function catIcon(cat: string) {
+    const c = cat.toLowerCase();
+    if (c.includes('funn')) return '😂';
+    if (c.includes('gam')) return '🎮';
+    if (c.includes('rage')) return '🤬';
+    if (c.includes('awk')) return '😬';
+    if (c.includes('wast') || c.includes('bust')) return '💀';
+    if (c.includes('stor')) return '📖';
+    if (c.includes('insight')) return '💡';
+    if (c.includes('hot')) return '🔥';
+    return '✨';
+}
+
+function Sub({ label, value }: { label: string; value: number }) {
+    const v = Math.max(0, Math.min(100, value));
+    return (
+        <div className="text-[11.5px] font-semibold text-muted">
+            {label}
+            <b className="block text-sm font-extrabold text-white tabular-nums">{value}</b>
+            <span className="mt-1 block h-[3px] overflow-hidden rounded-full bg-line2">
+                <span className="block h-full rounded-full bg-white/85" style={{ width: `${v}%` }} />
+            </span>
         </div>
     );
 }

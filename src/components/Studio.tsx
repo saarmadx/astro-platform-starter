@@ -495,45 +495,38 @@ export default function Studio() {
     const current = view.name === 'project' || view.name === 'editor' ? projects.find((p) => p.id === view.id) : undefined;
 
     return (
-        <div className="flex min-h-screen">
-            <aside className={`sticky ${view.name === 'editor' ? '!hidden' : ''} top-0 hidden h-screen w-60 shrink-0 flex-col gap-1 border-r border-white/10 bg-surface/60 p-4 md:flex`}>
-                <a href="/" className="mb-6 flex items-center gap-2 px-2 text-lg font-extrabold no-underline">
-                    <span className="grid size-8 place-items-center rounded-lg bg-accent text-ink"><Scissors size={16} strokeWidth={2.5} /></span>
-                    ClipHeist
-                </a>
-                <NavButton active={view.name === 'home'} onClick={() => setView({ name: 'home' })}>
-                    <HomeIcon size={15} className="mr-2.5 opacity-70" />Home
-                </NavButton>
-                <NavButton active={view.name === 'planner'} onClick={() => setView({ name: 'planner' })}>
-                    <CalendarDays size={15} className="mr-2.5 opacity-70" />Post planner
-                </NavButton>
-                <NavButton active={view.name === 'brand'} onClick={() => setView({ name: 'brand' })}>
-                    <Palette size={15} className="mr-2.5 opacity-70" />Brand kit
-                </NavButton>
-                <p className="mt-6 px-3 text-xs font-semibold tracking-wider text-muted uppercase">Recent projects</p>
-                <div className="flex flex-col gap-0.5 overflow-y-auto">
-                    {projects.slice(0, 12).map((p) => (
-                        <NavButton key={p.id} active={current?.id === p.id} onClick={() => setView({ name: 'project', id: p.id })}>
-                            <span className="truncate">{p.name}</span>
-                        </NavButton>
-                    ))}
-                    {projects.length === 0 && <p className="px-3 text-sm text-muted">None yet</p>}
-                </div>
-            </aside>
+        <div className="flex min-h-screen flex-col">
+            {view.name !== 'editor' && (
+                <header className="sticky top-0 z-40 border-b border-line bg-ink/85 backdrop-blur-md">
+                    <div className="mx-auto flex h-16 w-full max-w-[1400px] items-center gap-2 px-4 sm:gap-6 sm:px-8">
+                        <a href="/" className="flex shrink-0 items-center gap-2.5 text-[17px] font-extrabold tracking-tight no-underline">
+                            <span className="grid size-8 place-items-center rounded-[9px] bg-accent text-ink"><Scissors size={16} strokeWidth={2.5} /></span>
+                            <span className="hidden sm:inline">ClipHeist</span>
+                        </a>
+                        <nav className="flex min-w-0 gap-1 overflow-x-auto">
+                            <NavButton active={view.name === 'home' || view.name === 'project'} onClick={() => setView({ name: 'home' })}>
+                                <HomeIcon size={15} className="mr-2 hidden opacity-70 sm:block" />Home
+                            </NavButton>
+                            <NavButton active={view.name === 'planner'} onClick={() => setView({ name: 'planner' })}>
+                                <CalendarDays size={15} className="mr-2 hidden opacity-70 sm:block" />Post planner
+                            </NavButton>
+                            <NavButton active={view.name === 'brand'} onClick={() => setView({ name: 'brand' })}>
+                                <Palette size={15} className="mr-2 hidden opacity-70 sm:block" />Brand kit
+                            </NavButton>
+                        </nav>
+                        <div className="grow" />
+                        {Object.keys(progress).length > 0 && (
+                            <button onClick={() => { const id = Object.keys(progress)[0]; setView({ name: 'project', id }); }} className="hidden items-center gap-2 rounded-full border border-line2 px-3.5 py-1.5 text-sm font-semibold sm:inline-flex fade-in">
+                                <span className="size-2 animate-pulse rounded-full bg-accent" />
+                                {Object.keys(progress).length === 1 ? '1 video working' : `${Object.keys(progress).length} videos working`}
+                            </button>
+                        )}
+                    </div>
+                </header>
+            )}
 
             <div className="flex min-w-0 grow flex-col">
-                <div className={`flex items-center justify-between border-b border-white/10 px-4 py-3 md:hidden ${view.name === 'editor' ? '!hidden' : ''}`}>
-                    <a href="/" className="flex items-center gap-2 font-extrabold no-underline">
-                        <span className="grid size-7 place-items-center rounded-lg bg-accent text-ink">✂</span>ClipHeist
-                    </a>
-                    <div className="flex gap-1">
-                        <button className="btn-ghost !px-3 !py-1.5" onClick={() => setView({ name: 'home' })}>Home</button>
-                        <button className="btn-ghost !px-3 !py-1.5" onClick={() => setView({ name: 'planner' })}>Plan</button>
-                        <button className="btn-ghost !px-3 !py-1.5" onClick={() => setView({ name: 'brand' })}>Brand</button>
-                    </div>
-                </div>
-
-                <main className={view.name === 'editor' ? 'w-full grow' : 'mx-auto w-full max-w-7xl grow px-4 py-6 sm:px-8'}>
+                <main key={view.name === 'editor' ? 'editor' : view.name + ('id' in view ? view.id : '')} className={view.name === 'editor' ? 'w-full grow' : 'mx-auto w-full max-w-[1400px] grow px-4 py-8 sm:px-8 fade-in'}>
                     {view.name === 'home' && (
                         <Home projects={projects} running={progress} onCreate={createProjects} onOpen={(id) => setView({ name: 'project', id })} onOpenClip={(id, clipId) => setView({ name: 'editor', id, clipId })} onRestore={(ps) => ps.forEach((p) => update({ ...p, status: p.status === 'transcribing' || p.status === 'clipping' ? 'error' : p.status }))} accessCode={accessCode} setAccessCode={setAccessCode} />
                     )}
@@ -554,6 +547,7 @@ export default function Studio() {
                             onSwitchCaptions={() => switchCaptions(current.id)}
                             onRecaption={(scope) => recaption(current.id, scope)}
                             onChange={update}
+                            onBack={() => setView({ name: 'home' })}
                         />
                     )}
                     {view.name === 'editor' && current && (
@@ -579,7 +573,7 @@ export default function Studio() {
 
 function NavButton({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
     return (
-        <button onClick={onClick} className={`flex w-full items-center rounded-lg px-3 py-2 text-left text-sm font-medium transition ${active ? 'bg-white/10 text-white' : 'text-muted hover:bg-white/5 hover:text-white'}`}>
+        <button onClick={onClick} className={`flex shrink-0 items-center rounded-[9px] px-3 py-2 text-left text-sm font-semibold whitespace-nowrap transition duration-150 ${active ? 'bg-raised text-white' : 'text-muted hover:bg-white/5 hover:text-white'}`}>
             {children}
         </button>
     );
