@@ -5,6 +5,7 @@ import { buildAss, captionSize, captionY, displayWords, emojiEvents, groupWords 
 import { drawFreezeText, drawHookTitleText, drawReplayBadge, drawSticker, emojiPng, pipBox, pipMaskPngs, textOverlayPng, WATERMARK_CYCLE, WATERMARK_SECONDS, watermarkMargins, watermarkPng, zoomTarget } from './draw';
 import { allShakes, allSfx, allZooms, replayLength, teaserLength } from './fx';
 import { sfxWav } from './sfx';
+import { chatStates, drawChatBox, type ChatMsg } from './chatOverlay';
 import { coverBox, cropPath, cropWindow, outputSize, posAt, type Box } from './geometry';
 import { FONT_FILES, getTemplate, perLine } from './templates';
 import { keptSegments, outputDuration, segAt, segmentsOf, styleAt, toOutput, toOutputClamped, toSource } from './timeline';
@@ -272,6 +273,8 @@ export type RenderOptions = {
     videoHeight: number;
     speakers?: { t: number; speaker: number }[];
     music?: Project['music'];
+    /** stream chat messages, shown on screen when the style asks for it */
+    chat?: ChatMsg[];
     onProgress: (ratio: number) => void;
 };
 
@@ -291,6 +294,8 @@ async function prepareAssets(o: RenderOptions, W: number, H: number): Promise<As
         files.push({ path: '/pipmask.png', data: m.mask }, { path: '/piprim.png', data: m.rim });
     }
     if (replayLength(clip) > 0) files.push({ path: '/replay.png', data: await textOverlayPng(W, H, (ctx) => drawReplayBadge(ctx)) });
+    const chat = style.chatOverlay?.on ? chatStates(clip, o.chat) : [];
+    for (let i = 0; i < chat.length; i++) files.push({ path: `/chat_${i}.png`, data: await textOverlayPng(W, H, (ctx) => drawChatBox(ctx, chat[i].lines, style)) });
     for (let i = 0; i < (clip.stickers ?? []).length; i++) files.push({ path: `/sticker_${i}.png`, data: await textOverlayPng(W, H, (ctx) => drawSticker(ctx, clip.stickers![i])) });
     if (style.emojis && tpl.id !== 'none') {
         const groups = groupWords(displayWords(o.words, clip, style, o.speakers, true), perLine(style));
@@ -568,6 +573,14 @@ function videoPartCommand(o: RenderOptions, input: string, ws: number, we: numbe
     if (clip.hookTitle?.text.trim() && clip.hookTitle.seconds > 0 && ws < clip.hookTitle.seconds) {
         overlayImage('/title.png', `between(t,0,${rel(Math.min(tm.total, clip.hookTitle.seconds)).toFixed(2)})`, 'vt');
     }
+    // stream chat box: one picture per change, each shown while it is current
+    if (style.chatOverlay?.on)
+        chatStates(clip, o.chat).forEach((cs, i) => {
+            const a = rel(cs.from);
+            const b = rel(cs.to);
+            if (b <= 0 || a >= partLen) return;
+            overlayImage(`/chat_${i}.png`, `between(t,${Math.max(0, a).toFixed(3)},${b.toFixed(3)})`, `vch${i}`);
+        });
     (clip.stickers ?? []).forEach((st, i) => {
         const a = rel(outT(st.start));
         const b = rel(outT(st.end));

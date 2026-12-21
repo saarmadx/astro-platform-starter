@@ -7,6 +7,7 @@ import { getTemplate, TITLE_FONT } from './templates';
 import { outputDuration, styleAt, toOutputClamped } from './timeline';
 import { allShakes, allZooms, PIP_DEFAULT } from './fx';
 import type { Brand, Clip, Sticker, StyleSettings, Watermark, Zoom } from './types';
+import { chatStateAt, drawChatBox, type ChatState } from './chatOverlay';
 
 export type Scene = {
     clip: Clip;
@@ -18,6 +19,8 @@ export type Scene = {
     freezing?: number | null;
     /** set while the preview plays the instant replay */
     replaying?: boolean;
+    /** stream chat on screen (see chatOverlay.ts) */
+    chat?: ChatState[];
 };
 
 /** A text sticker (also used to make the overlay image for export). */
@@ -315,6 +318,9 @@ export function drawScene(ctx: CanvasRenderingContext2D, video: HTMLVideoElement
 
     if (s.freezing == null && !s.replaying) {
         drawCaptions(ctx, t, s);
+        // chat box on top of the captions, like the export
+        const cs = s.chat && s.style.chatOverlay?.on ? chatStateAt(s.chat, outT) : undefined;
+        if (cs) drawChatBox(ctx, cs.lines, s.style);
         for (const st of s.clip.stickers ?? []) if (t >= st.start && t < st.end) drawSticker(ctx, st);
     }
     if (s.replaying) drawReplayBadge(ctx);

@@ -3,7 +3,8 @@
 // and plain text logs with timestamps like "[1:02:03] name: message" or "12:34 message".
 import type { AudioEvent } from './types';
 
-type Msg = { t: number; text: string };
+/** A chat message: when (seconds into the stream), who, what. */
+export type Msg = { t: number; text: string; user?: string };
 
 const LAUGH = /(\b(lol|lmao|lmfao|rofl|kekw|lul|lulw|omegalul|icant|xd|dead|bruh|haha+|hehe+|jaja+|kek|pepelaugh)\b|😂|🤣|💀|😭)/i;
 
@@ -19,7 +20,7 @@ export function parseChat(text: string): Msg[] {
     if (trimmed.startsWith('{') && trimmed.includes('content_offset_seconds')) {
         try {
             const data = JSON.parse(trimmed);
-            return (data.comments ?? []).map((c: any) => ({ t: +c.content_offset_seconds, text: String(c.message?.body ?? '') })).filter((m: Msg) => isFinite(m.t));
+            return (data.comments ?? []).map((c: any) => ({ t: +c.content_offset_seconds, text: String(c.message?.body ?? ''), user: c.commenter?.display_name ? String(c.commenter.display_name) : undefined })).filter((m: Msg) => isFinite(m.t));
         } catch {
             /* fall through */
         }
@@ -35,7 +36,8 @@ export function parseChat(text: string): Msg[] {
                 const item = r.actions?.[0]?.addChatItemAction?.item;
                 const runs = item?.liveChatTextMessageRenderer?.message?.runs ?? [];
                 const txt = runs.map((x: any) => x.text ?? x.emoji?.shortcuts?.[0] ?? '').join('');
-                if (isFinite(t)) out.push({ t, text: txt });
+                const user = item?.liveChatTextMessageRenderer?.authorName?.simpleText;
+                if (isFinite(t)) out.push({ t, text: txt, user: user ? String(user) : undefined });
             } catch {
                 /* skip bad line */
             }
@@ -48,7 +50,9 @@ export function parseChat(text: string): Msg[] {
         const m = line.match(/^\s*\[?((?:\d+:)?\d{1,2}:\d{2}(?:\.\d+)?)\]?\s+(.*)$/);
         if (!m) continue;
         const t = parseClock(m[1]);
-        if (t !== null) out.push({ t, text: m[2] });
+        // "name: message" (a short name before the first colon)
+        const um = m[2].match(/^<?([^\s:<>]{1,25})>?:\s+(.*)$/);
+        if (t !== null) out.push(um ? { t, text: um[2], user: um[1] } : { t, text: m[2] });
     }
     return out;
 }
@@ -80,4 +84,12 @@ export function chatSpikes(msgs: Msg[], delay = 5): { t: number; count: number; 
 
 export function chatEvents(spikes: { t: number; count: number; laughs: number }[] | undefined): AudioEvent[] {
     return (spikes ?? []).map((s) => ({ start: s.t, end: s.t + 5, type: 'chat' as const, strength: s.laughs * 2 + s.count, label: `${s.count} messages, ${s.laughs} laughing` }));
+}
+
+/** Messages kept with a project so they can be shown on screen (trimmed so projects stay small). */
+export function keepMessages(msgs: Msg[]): Msg[] {
+    return msgs
+        .filter((m) => m.text.trim())
+        .slice(0, 80000)
+        .map((m) => ({ t: Math.round(m.t * 100) / 100, text: m.text.trim().slice(0, 140), user: m.user?.slice(0, 25) }));
 }

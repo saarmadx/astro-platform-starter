@@ -9,7 +9,7 @@ import { drawScene } from '../lib/draw';
 import { outputSize } from '../lib/geometry';
 import { outputDuration, skipCut } from '../lib/timeline';
 import { joinVideos, renderCard, renderClip } from '../lib/video';
-import { chatSpikes, parseChat } from '../lib/chat';
+import { chatSpikes, parseChat, keepMessages } from '../lib/chat';
 import { textOverlayPng, wrap } from '../lib/draw';
 import { perLine, TITLE_FONT } from '../lib/templates';
 import type { Brand, ContentMode, Picker, Project } from '../lib/types';
@@ -95,7 +95,7 @@ export default function ProjectView({ project, video, progress, error, brand, on
                 filename: `${String(i + 1).padStart(2, '0')} ${safeName(clip.title)}.mp4`,
                 save: saveBlob,
                 run: (onProgress) =>
-                    renderClip({ file: video.file, clip, words, style: project.style, brand, quality: prefs.quality, fps: prefs.fps, videoWidth: project.width, videoHeight: project.height, speakers: project.speakers, music: project.music, onProgress })
+                    renderClip({ file: video.file, clip, words, style: project.style, brand, quality: prefs.quality, fps: prefs.fps, videoWidth: project.width, videoHeight: project.height, speakers: project.speakers, music: project.music, chat: project.chat?.messages, onProgress })
             })
         );
     }
@@ -183,9 +183,13 @@ export default function ProjectView({ project, video, progress, error, brand, on
                             onChange={async (e) => {
                                 const f = e.target.files?.[0];
                                 if (!f) return;
-                                const spikes = chatSpikes(parseChat(await f.text()));
-                                onChange({ ...project, chat: { name: f.name, spikes } });
-                                setChatMsg(spikes.length ? `Found ${spikes.length} moments where chat exploded. Click “Find new clips” to use them.` : 'No chat spikes found in that file (is it a Twitch/YouTube chat replay with timestamps?).');
+                                const msgs = parseChat(await f.text());
+                                const spikes = chatSpikes(msgs);
+                                onChange({ ...project, chat: { name: f.name, spikes, messages: keepMessages(msgs) } });
+                                setChatMsg(
+                                    (spikes.length ? `Found ${spikes.length} moments where chat exploded. Click “Find new clips” to use them.` : 'No chat spikes found in that file (is it a Twitch/YouTube chat replay with timestamps?).') +
+                                        (msgs.length ? ` ${msgs.length} messages can also be shown on screen: Effects tab → Chat on screen.` : '')
+                                );
                             }}
                         />
                     </label>
@@ -499,6 +503,7 @@ function CompilationMaker({ project, clips, video, brand, onClose }: { project: 
                     videoHeight: project.height,
                     speakers: project.speakers,
                     music: project.music,
+                    chat: project.chat?.messages,
                     onProgress: (r) => setBusy(`Rendering clip ${i + 1} of ${order.length} · ${Math.round(r * 100)}%`)
                 });
                 parts.push(new Uint8Array(await blob.arrayBuffer()));

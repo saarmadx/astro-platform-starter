@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { clipRanges, findClips, recaptionRanges, transcribeVideo } from '../lib/api';
 import { projectEvents } from '../lib/audio';
 import { parseChatAnswer, pickByLaughs } from '../lib/freepick';
-import { chatSpikes, parseChat } from '../lib/chat';
+import { chatSpikes, keepMessages, parseChat } from '../lib/chat';
 import { analyseClip, closeVideo, detectFacecam, openVideo } from '../lib/faces';
 import { applyFx } from '../lib/presets';
 import { makeFaceZooms, withFaceZooms } from '../lib/facezoom';
@@ -389,7 +389,10 @@ export default function Studio() {
                 ...(input.keepShape ? { layout: 'fit' as const } : {})
             },
             options: { ...input.options, fx: input.preset?.fx },
-            chat: input.chatFile ? { name: input.chatFile.name, spikes: chatSpikes(parseChat(await input.chatFile.text())) } : undefined
+            chat: input.chatFile ? await (async () => {
+                const msgs = parseChat(await input.chatFile!.text());
+                return { name: input.chatFile!.name, spikes: chatSpikes(msgs), messages: keepMessages(msgs) };
+            })() : undefined
         };
         setVideos((v) => ({ ...v, [project.id]: { file: input.file, url } }));
         update(project);

@@ -132,6 +132,8 @@ export type StyleSettings = {
     sfxVolume?: number;
     /** which captions to show when a clip has a translation */
     captionLang?: 'original' | 'translated' | 'both';
+    /** stream chat shown on screen (needs a chat replay on the project) */
+    chatOverlay?: { on: boolean; position: 'top' | 'middle' | 'bottom'; side: 'left' | 'right' };
     /** caption size, 1 = the style's normal size */
     captionScale?: number;
     /** move captions up (-) or down (+), as a fraction of the video height */
@@ -184,7 +186,7 @@ export type Project = {
     /** background music chosen by the creator (their own file) */
     music?: { name: string; blob: Blob; volume: number; duck: boolean };
     /** stream chat replay: moments where chat exploded */
-    chat?: { name: string; spikes: { t: number; count: number; laughs: number }[] };
+    chat?: { name: string; spikes: { t: number; count: number; laughs: number }[]; /** the messages, to show on screen */ messages?: { t: number; text: string; user?: string }[] };
     /** captions finished so far, so a stopped run can continue where it left off */
     partial?: { key: string; words: Word[]; db: number[] | null; nextChunk: number };
     /** how far all captions were moved by hand (seconds; negative = earlier) */

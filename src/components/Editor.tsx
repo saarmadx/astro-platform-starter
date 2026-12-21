@@ -18,6 +18,7 @@ import { renderClip } from '../lib/video';
 import { enqueueExport, useExportJobs } from '../lib/exportQueue';
 import { exportChecks } from '../lib/exportChecks';
 import { saveStylePrefs } from '../lib/stylePrefs';
+import { chatStates } from '../lib/chatOverlay';
 import { applyVocab, parseVocab } from '../lib/vocab';
 import { DEFAULT_EXPORT, loadExportPrefs, saveExportPrefs, type ExportPrefs } from '../lib/exportPrefs';
 import { applyFx, currentFx, loadPresets, savePresets, type Preset } from '../lib/presets';
@@ -131,8 +132,10 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
     const musicUrl = useMemo(() => (project.music ? URL.createObjectURL(project.music.blob) : ''), [project.music?.blob]);
     useEffect(() => () => { if (musicUrl) URL.revokeObjectURL(musicUrl); }, [musicUrl]);
     const musicRef = useRef<HTMLAudioElement>(null);
-    const sceneRef = useRef({ clip, style, brand, groups, music: project.music, words, bleeps });
-    sceneRef.current = { clip, style, brand, groups, music: project.music, words, bleeps };
+    // stream chat on screen: the box's states for this clip (only worked out when it is switched on)
+    const chat = useMemo(() => (clip && style.chatOverlay?.on ? chatStates(clip, project.chat?.messages) : []), [clip, style.chatOverlay?.on, project.chat?.messages]);
+    const sceneRef = useRef({ clip, style, brand, groups, music: project.music, words, bleeps, chat });
+    sceneRef.current = { clip, style, brand, groups, music: project.music, words, bleeps, chat };
     const beepRef = useRef<{ ctx: AudioContext; osc: OscillatorNode; gain: GainNode } | null>(null);
     useEffect(() => {
         let raf = 0;
@@ -226,7 +229,7 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
                 } else if (m && !m.paused) m.pause();
                 const ctx = c.getContext('2d');
                 if (ctx) {
-                    drawScene(ctx, v, v.currentTime, { clip: s.clip, style: s.style, brand: s.brand, groups: s.groups, logo: logoRef.current, freezing, replaying: replayRef.current });
+                    drawScene(ctx, v, v.currentTime, { clip: s.clip, style: s.style, brand: s.brand, groups: s.groups, logo: logoRef.current, freezing, replaying: replayRef.current, chat: s.chat });
                     // the white rewind flash right after the hook-first opening
                     const fl = (performance.now() - flashRef.current) / 1000;
                     if (fl < 0.18) {
@@ -560,7 +563,7 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
     function exportClip() {
         if (!video) return;
         // a snapshot of the clip as it is now: later edits don't change a queued export
-        const o = { file: video.file, clip, words, style, brand, quality, fps: exportPrefs.fps, videoWidth: project.width, videoHeight: project.height, speakers: project.speakers, music: project.music };
+        const o = { file: video.file, clip, words, style, brand, quality, fps: exportPrefs.fps, videoWidth: project.width, videoHeight: project.height, speakers: project.speakers, music: project.music, chat: project.chat?.messages };
         enqueueExport({
             label: clip.title || 'Clip',
             projectId: project.id,
@@ -835,6 +838,21 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
                                             <Field label={`Shows for ${clip.hookTitle.seconds.toFixed(1)}s`}>
                                                 <input type="range" min={1} max={10} step={0.5} value={clip.hookTitle.seconds} onChange={(e) => setClip({ hookTitle: { ...clip.hookTitle!, seconds: +e.target.value } })} className="w-full accent-[var(--color-accent)]" />
                                             </Field>
+                                        </>
+                                    )}
+                                </div>
+                                <div className="flex flex-col gap-2 rounded-xl bg-white/[0.04] p-3" data-chat-panel>
+                                    <Toggle
+                                        label="💬 Chat on screen"
+                                        hint={project.chat?.messages?.length ? `The real stream chat pops up during the clip (${project.chat.name})` : 'Add the chat replay on the project page (Add chat) to use this'}
+                                        checked={!!style.chatOverlay?.on && !!project.chat?.messages?.length}
+                                        onChange={(on) => setStyle({ chatOverlay: { position: style.chatOverlay?.position ?? 'middle', side: style.chatOverlay?.side ?? 'left', on: on && !!project.chat?.messages?.length } })}
+                                    />
+                                    {style.chatOverlay?.on && !!project.chat?.messages?.length && (
+                                        <>
+                                            <Segmented value={style.chatOverlay.position} onChange={(v) => setStyle({ chatOverlay: { ...style.chatOverlay!, position: v as 'top' | 'middle' | 'bottom' } })} items={[{ id: 'top', label: 'Top' }, { id: 'middle', label: 'Middle' }, { id: 'bottom', label: 'Bottom' }]} />
+                                            <Segmented value={style.chatOverlay.side} onChange={(v) => setStyle({ chatOverlay: { ...style.chatOverlay!, side: v as 'left' | 'right' } })} items={[{ id: 'left', label: 'Left' }, { id: 'right', label: 'Right' }]} />
+                                            <p className="text-xs text-muted">{chat.length ? `${chat.length} chat updates in this clip.` : 'No chat messages during this clip.'} Applies to every clip of this project.</p>
                                         </>
                                     )}
                                 </div>
