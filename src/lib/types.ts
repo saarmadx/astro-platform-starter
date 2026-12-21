@@ -2,7 +2,7 @@ export type Word = { text: string; start: number; end: number };
 export type Segment = { start: number; end: number; text: string };
 export type Energy = { step: number; db: number[] };
 export type Transcript = { language: string; words: Word[]; segments: Segment[]; energy?: Energy };
-export type AudioEvent = { start: number; end: number; type: 'reaction' | 'loud' | 'chat' | 'hype'; strength: number; label?: string };
+export type AudioEvent = { start: number; end: number; type: 'reaction' | 'loud' | 'chat' | 'hype' | 'game'; strength: number; label?: string };
 
 export type ContentMode = 'viral' | 'funny' | 'awkward' | 'gaming' | 'rage' | 'insightful' | 'story' | 'hot-takes';
 /** where captions come from: free on this PC, or OpenAI (paid) */
@@ -175,6 +175,8 @@ export type Project = {
         faceZoom?: boolean;
         /** after the clips are found, redo their captions with the most accurate model */
         polishBest?: boolean;
+        /** look through the picture for GTA's WASTED / BUSTED screens and use them as moments */
+        gameScan?: boolean;
         /** names and special words to spell right in the captions (one per line or comma) */
         vocab?: string;
         /** effects applied to every clip once they are found (from a template) */
@@ -186,6 +188,8 @@ export type Project = {
     /** background music chosen by the creator (their own file) */
     music?: { name: string; blob: Blob; volume: number; duck: boolean };
     /** stream chat replay: moments where chat exploded */
+    /** GTA death/arrest screens found in the picture (seconds into the video) */
+    gameScreens?: { t: number; kind: 'wasted' }[];
     chat?: { name: string; spikes: { t: number; count: number; laughs: number }[]; /** the messages, to show on screen */ messages?: { t: number; text: string; user?: string }[] };
     /** captions finished so far, so a stopped run can continue where it left off */
     partial?: { key: string; words: Word[]; db: number[] | null; nextChunk: number };

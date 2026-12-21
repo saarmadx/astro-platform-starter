@@ -121,8 +121,9 @@ export function interestCurve(t: Transcript, events: AudioEvent[], duration: num
     const reaction = new Array(n).fill(0);
     const chat = new Array(n).fill(0);
     const loudEv = new Array(n).fill(0);
+    const game = new Array(n).fill(0);
     for (const ev of events) {
-        const target = ev.type === 'chat' ? chat : ev.type === 'reaction' ? reaction : ev.type === 'loud' ? loudEv : null;
+        const target = ev.type === 'chat' ? chat : ev.type === 'reaction' ? reaction : ev.type === 'loud' ? loudEv : ev.type === 'game' ? game : null;
         if (!target) continue;
         const a = Math.max(0, Math.floor(ev.start));
         const b = Math.min(n - 1, Math.ceil(ev.end));
@@ -150,7 +151,7 @@ export function interestCurve(t: Transcript, events: AudioEvent[], duration: num
         }
     }
 
-    const raw = new Array(n).fill(0).map((_, k) => W.reaction * reaction[k] + W.chat * chat[k] + W.voice * voice[k] + W.words * Math.min(4, wordSig[k]) + W.rate * fast[k] + W.loud * loudEv[k] + W.silence * silence[k]);
+    const raw = new Array(n).fill(0).map((_, k) => W.reaction * reaction[k] + W.chat * chat[k] + W.voice * voice[k] + W.words * Math.min(4, wordSig[k]) + W.rate * fast[k] + W.loud * loudEv[k] + W.silence * silence[k] + (mode === 'awkward' || mode === 'insightful' || mode === 'story' || mode === 'hot-takes' ? 0 : gaming ? 3 : 2) * game[k]);
     // spread over neighbouring seconds: a moment is a few seconds, not a single instant
     const k5 = [0.25, 0.6, 1, 0.6, 0.25];
     const score = raw.map((_, i) => {
@@ -162,7 +163,7 @@ export function interestCurve(t: Transcript, events: AudioEvent[], duration: num
     for (let i = 0; i < n; i++) {
         let near = 0;
         for (let d = -4; d <= 4; d++) near += talk[i + d] ?? 0;
-        if (near < 0.4 && !chat[i] && !reaction[i] && !silence[i]) score[i] *= 0.15;
+        if (near < 0.4 && !chat[i] && !reaction[i] && !silence[i] && !game[i]) score[i] *= 0.15;
     }
     return { score, talk, signals: { reaction, chat, voice, words: wordSig, silence } };
 }
@@ -206,7 +207,7 @@ export function findMoments(t: Transcript, events: AudioEvent[], o: Opts, durati
         while (r < n - 1 && r - p < 8 && score[r + 1] >= score[p] * 0.4) r++;
         // end: after the reaction has played out, at the end of a word
         let end = r + 1;
-        for (const ev of events) if ((ev.type === 'reaction' || ev.type === 'chat') && ev.start <= r + 3 && ev.end >= l) end = Math.max(end, Math.min(ev.end + 0.5, r + 6));
+        for (const ev of events) if ((ev.type === 'reaction' || ev.type === 'chat' || ev.type === 'game') && ev.start <= r + 3 && ev.end >= l) end = Math.max(end, Math.min(ev.end + 0.5, r + 6));
         const wEnd = t.words.find((w) => w.end >= end - 0.3);
         if (wEnd && wEnd.end - end < 2) end = wEnd.end;
         const seg = segs.find((s) => s.start <= end && s.end >= end);
@@ -260,6 +261,7 @@ export function findMoments(t: Transcript, events: AudioEvent[], o: Opts, durati
         const rel = score[p] / top;
         const scoreOut = Math.round(Math.max(40, Math.min(97, 46 + rel * 38 + signalsCount * 4)));
         const why: string[] = [];
+        if (events.some((x) => x.type === 'game' && x.start <= r + 2 && x.end >= l - 1)) why.push('a WASTED / BUSTED screen (the player died or got arrested)');
         if (chatHere) {
             const ev = events.find((x) => x.type === 'chat' && x.start <= r + 1 && x.end >= l - 1);
             why.push(`stream chat exploded${ev?.label ? ` (${ev.label})` : ''}`);

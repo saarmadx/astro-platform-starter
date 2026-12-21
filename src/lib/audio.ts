@@ -85,8 +85,10 @@ export function findAudioEvents(energy: Energy | undefined, words: Word[]): Audi
 }
 
 /** Laughs/reactions from the audio plus spikes from a stream chat replay, if one was added. */
-export function projectEvents(p: { transcript?: { energy?: Energy; words: Word[] }; chat?: { spikes: { t: number; count: number; laughs: number }[] } }): AudioEvent[] {
+export function projectEvents(p: { transcript?: { energy?: Energy; words: Word[] }; chat?: { spikes: { t: number; count: number; laughs: number }[] }; gameScreens?: { t: number; kind: 'wasted' }[] }): AudioEvent[] {
     const audio = p.transcript ? findAudioEvents(p.transcript.energy, p.transcript.words) : [];
     const hype = p.transcript ? hypeEvents(p.transcript.words) : [];
-    return [...audio, ...hype, ...chatEvents(p.chat?.spikes)].sort((a, b) => a.start - b.start);
+    // a WASTED / BUSTED screen: the action that led to it is just before, the reaction just after
+    const game: AudioEvent[] = (p.gameScreens ?? []).map((g) => ({ start: Math.max(0, g.t - 1.5), end: g.t + 3, type: 'game', strength: 8, label: 'WASTED/BUSTED screen' }));
+    return [...audio, ...hype, ...chatEvents(p.chat?.spikes), ...game].sort((a, b) => a.start - b.start);
 }

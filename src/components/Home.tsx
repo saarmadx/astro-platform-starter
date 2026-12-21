@@ -103,6 +103,9 @@ export default function Home({ projects, running, onCreate, onOpen, onOpenClip, 
     const [language, setLanguage] = useState('english');
     const [asrQuality, setAsrQuality] = useState<AsrQuality>('fast');
     const [speedBoost, setSpeedBoost] = useState(false);
+    // look for WASTED / BUSTED screens: on by itself for gaming and rage clips (can be switched off)
+    const [gameScan, setGameScan] = useState(false);
+    const gameTouched = useRef(false);
     // redo the clips' captions with Best: on by itself when the graphics card makes it quick
     const [polishBest, setPolishBest] = useState(false);
     const polishTouched = useRef(false);
@@ -188,6 +191,10 @@ export default function Home({ projects, running, onCreate, onOpen, onOpenClip, 
         if (longVideo && !boostTouched.current && asr === 'local' && !captionsOnly && (asrQuality === 'accurate' || asrQuality === 'best')) setSpeedBoost(true);
     }, [longVideo, asr, captionsOnly, asrQuality]);
 
+    useEffect(() => {
+        if (!gameTouched.current) setGameScan(modes.includes('gaming') || modes.includes('rage'));
+    }, [modes]);
+
     function pick(list?: FileList | File[] | null) {
         const all = Array.from(list ?? []);
         if (!all.length) return;
@@ -217,7 +224,7 @@ export default function Home({ projects, running, onCreate, onOpen, onOpenClip, 
                     highlight: tpl.defaultHighlight,
                     keepShape: captionsOnly && keepShape,
                     preset,
-                    options: { minSeconds: len.min, maxSeconds: len.max, maxClips, topic, mode: modes[0], modes, picker, asr, language, asrQuality, captionsOnly, speedBoost: speedBoost && asr === 'local' && !captionsOnly, faceZoom: faceZoom && !captionsOnly, polishBest: polishBest && asr === 'local' && !captionsOnly, vocab: vocab.trim() || undefined }
+                    options: { minSeconds: len.min, maxSeconds: len.max, maxClips, topic, mode: modes[0], modes, picker, asr, language, asrQuality, captionsOnly, speedBoost: speedBoost && asr === 'local' && !captionsOnly, faceZoom: faceZoom && !captionsOnly, gameScan: gameScan && !captionsOnly, polishBest: polishBest && asr === 'local' && !captionsOnly, vocab: vocab.trim() || undefined }
                 }))
             );
             // a batch stays on this page: get ready for the next one
@@ -397,6 +404,13 @@ export default function Home({ projects, running, onCreate, onOpen, onOpenClip, 
                                 <span>
                                     <b>😶 Face zoom on awkward silences</b>
                                     <span className="block text-xs text-muted">When nobody talks for a moment, it slowly zooms in on the face, aimed at the eyes and mouth (works on faces that are only eyes and a mouth too). You can switch it off per clip in the editor.</span>
+                                </span>
+                            </label>
+                            <label className="flex cursor-pointer items-start gap-2 rounded-xl border border-white/10 px-3 py-2 text-sm hover:bg-white/5">
+                                <input type="checkbox" className="mt-1 accent-[var(--color-accent)]" checked={gameScan} onChange={(e) => { gameTouched.current = true; setGameScan(e.target.checked); }} data-game-scan />
+                                <span>
+                                    <b>💀 Spot WASTED / BUSTED screens (GTA)</b>
+                                    <span className="block text-xs text-muted">Looks through the picture for death and arrest screens and makes clips of them too, even when nobody laughs. Adds about 1–3 minutes per hour of video.</span>
                                 </span>
                             </label>
                         </Option>

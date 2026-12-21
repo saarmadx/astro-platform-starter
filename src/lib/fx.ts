@@ -82,7 +82,7 @@ export function autoTeaser(clip: Clip, events: AudioEvent[], words: { start: num
     const segs = keptSegments(clip);
     const kept = (t: number) => segs.find((s) => t >= s.start && t < s.end);
     const late = (t: number) => t > clip.start + 3 && t < clip.end - 0.5;
-    const rank = (e: AudioEvent) => (e.type === 'chat' ? 3 : e.type === 'reaction' ? 2 : e.type === 'loud' ? 1.5 : e.type === 'hype' ? 1.2 : 0) * (1 + e.strength / 10);
+    const rank = (e: AudioEvent) => (e.type === 'chat' ? 3 : e.type === 'game' ? 2.5 : e.type === 'reaction' ? 2 : e.type === 'loud' ? 1.5 : e.type === 'hype' ? 1.2 : 0) * (1 + e.strength / 10);
     const best = events.filter((e) => late(e.start) && kept(e.start)).sort((a, b) => rank(b) - rank(a))[0];
     // nothing heard: the last third of the clip, where the payoff usually is
     let peak = best ? best.start : clip.start + (clip.end - clip.start) * 0.7;

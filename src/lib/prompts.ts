@@ -90,6 +90,8 @@ export function annotate(segments: Segment[], events: AudioEvent[], from = 0, to
                   ? `((REACTION: laughter or loud reaction, ${len}s))`
                   : e.type === 'hype'
                     ? `((HYPE: excited words: "${e.label ?? ''}"))`
+                  : e.type === 'game'
+                    ? `((GAME: a WASTED or BUSTED screen appeared: the player just died or got arrested))`
                   : `((LOUD: raised voices, ${len}s))`;
         lines.push({ t: e.start + 0.001, text: `[${e.start.toFixed(1)}] ${label}` });
     }

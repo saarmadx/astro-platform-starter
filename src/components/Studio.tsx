@@ -8,6 +8,7 @@ import { applyFx } from '../lib/presets';
 import { makeFaceZooms, withFaceZooms } from '../lib/facezoom';
 import { loadStylePrefs } from '../lib/stylePrefs';
 import { fixTranscript } from '../lib/vocab';
+import { scanGameScreens } from '../lib/gameScreens';
 import { cancelTranscription, cleanWords } from '../lib/localAsr';
 import { DEFAULT_BRAND, deleteProject, listProjects, loadBrand, saveBrand, saveProject } from '../lib/store';
 import type { Aspect, Brand, Clip, Project, StyleSettings } from '../lib/types';
@@ -200,6 +201,20 @@ export default function Studio() {
                 save({ clips: [whole], status: 'ready' });
                 if (live()) setView((v) => (v.name === 'project' && v.id === p.id ? { name: 'editor', id: p.id, clipId: 'whole' } : v));
                 return;
+            }
+            // optional: GTA death/arrest screens in the picture become moments too
+            if (o.gameScan && !p.gameScreens) {
+                step('Looking for WASTED / BUSTED screens', 0.52);
+                let gv: HTMLVideoElement | null = null;
+                try {
+                    gv = await openVideo(url);
+                    const found = await scanGameScreens(gv, p.duration, (r) => step(`Looking for WASTED / BUSTED screens · ${Math.round(r * 100)}%`, 0.5 + 0.04 * r), () => !live());
+                    if (live()) save({ gameScreens: found });
+                } catch {
+                    /* the picture couldn't be read: clips are still found from the sound */
+                } finally {
+                    if (gv) closeVideo(gv);
+                }
             }
             const picker = o.picker ?? 'laughs';
             if (picker === 'chat') {
