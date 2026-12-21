@@ -17,8 +17,10 @@ Windows: double-click  start-windows.bat
          (if "Windows protected your PC" appears: click More info > Run anyway)
          TIP: double-click  "Make desktop icon.bat"  once. From then on just
          double-click the ClipHeist icon on your desktop: it starts by itself and
-         opens in its own app window (no browser tabs). In that window you can
-         also click "Install ClipHeist" in Edge/Chrome's menu to pin it like an app.
+         opens in its own app window (no browser tabs).
+         Pin to taskbar: right-click the desktop icon > "Show more options"
+         (Windows 11) > "Pin to taskbar". (Made the icon before? Run
+         "Make desktop icon.bat" again first - the old icon could not be pinned.)
 Mac:     open Terminal, type  cd  and a space, drag this folder into the window,
          press Enter, then type  bash start-mac.sh  and press Enter.
 
