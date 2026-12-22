@@ -81,25 +81,23 @@ const layoutName = (l: Layout) => LAYOUTS.find((x) => x.id === l)?.short ?? l;
 const HEAD_W = 92;
 const PAD = 16;
 const FPS = 30;
-const TRACKS = [
-    { id: 'ruler', h: 30 },
-    { id: 'text', h: 34, label: 'T1', name: 'Titles', icon: Type },
-    { id: 'fx', h: 34, label: 'FX', name: 'Effects', icon: Sparkles },
-    { id: 'video', h: 64, label: 'V1', name: 'Video', icon: Video },
-    { id: 'cc', h: 34, label: 'CC', name: 'Captions', icon: Captions },
-    { id: 'a1', h: 48, label: 'A1', name: 'Audio', icon: AudioLines },
-    { id: 'a2', h: 30, label: 'A2', name: 'SFX', icon: Music }
+/** Short laptop windows get slimmer rows, so the video above keeps enough room. */
+const COMPACT = '(min-width: 1024px) and (max-height: 859px)';
+const TRACK_LIST = [
+    { id: 'ruler', h: 30, compact: 26 },
+    { id: 'text', h: 34, compact: 26, label: 'T1', name: 'Titles', icon: Type },
+    { id: 'fx', h: 34, compact: 28, label: 'FX', name: 'Effects', icon: Sparkles },
+    { id: 'video', h: 64, compact: 44, label: 'V1', name: 'Video', icon: Video },
+    { id: 'cc', h: 34, compact: 28, label: 'CC', name: 'Captions', icon: Captions },
+    { id: 'a1', h: 48, compact: 32, label: 'A1', name: 'Audio', icon: AudioLines },
+    { id: 'a2', h: 30, compact: 26, label: 'A2', name: 'SFX', icon: Music }
 ] as const;
-const top = (id: string) => {
-    let y = 0;
-    for (const t of TRACKS) {
-        if (t.id === id) return y;
-        y += t.h;
-    }
-    return y;
-};
-const trackH = (id: string) => TRACKS.find((t) => t.id === id)!.h;
-const TOTAL_H = TRACKS.reduce((a, t) => a + t.h, 0);
+function trackLayout(compact: boolean) {
+    const TRACKS = TRACK_LIST.map((t) => ({ ...t, h: compact ? t.compact : t.h }));
+    const trackH = (id: string) => TRACKS.find((t) => t.id === id)!.h;
+    const top = (id: string) => TRACKS.slice(0, TRACKS.findIndex((t) => t.id === id)).reduce((y, t) => y + t.h, 0);
+    return { TRACKS, trackH, top, TOTAL_H: TRACKS.reduce((y, t) => y + t.h, 0) };
+}
 
 export function timecode(t: number) {
     const s = Math.max(0, t);
@@ -113,6 +111,15 @@ const snapFrame = (t: number) => Math.round(t * FPS) / FPS;
 
 const Timeline = forwardRef<TimelineApi, Props>(function Timeline(p, ref) {
     const { clip } = p;
+    const [compact, setCompact] = useState(() => window.matchMedia(COMPACT).matches);
+    useEffect(() => {
+        const mq = window.matchMedia(COMPACT);
+        const on = () => setCompact(mq.matches);
+        on();
+        mq.addEventListener('change', on);
+        return () => mq.removeEventListener('change', on);
+    }, []);
+    const { TRACKS, trackH, top, TOTAL_H } = useMemo(() => trackLayout(compact), [compact]);
     const scrollRef = useRef<HTMLDivElement>(null);
     const playheadRef = useRef<HTMLDivElement>(null);
     const timecodeRef = useRef<HTMLSpanElement>(null);
@@ -508,7 +515,7 @@ const Timeline = forwardRef<TimelineApi, Props>(function Timeline(p, ref) {
             const bh = Math.max(1, v * h);
             ctx.fillRect(x, (h - bh) / 2, 1.4, bh);
         }
-    }, [p.energy, pps, clip, contentW]);
+    }, [p.energy, pps, clip, contentW, compact]);
 
     // ruler ticks
     const minorEvery = pps > 160 ? 1 / FPS * 5 : pps > 60 ? 0.5 : pps > 25 ? 1 : pps > 10 ? 2 : pps > 4 ? 5 : pps > 1.5 ? 15 : pps > 0.5 ? 60 : 300;
@@ -540,8 +547,8 @@ const Timeline = forwardRef<TimelineApi, Props>(function Timeline(p, ref) {
                     <button className={`tl-icon ${tool === 'select' ? 'tl-on' : ''}`} onClick={() => setTool('select')} title="Selection tool (V)"><MousePointer2 size={15} /></button>
                     <button className={`tl-icon ${tool === 'razor' ? 'tl-on' : ''}`} onClick={() => setTool('razor')} title="Razor tool (C): click a part to cut it"><Scissors size={15} /></button>
                 </div>
-                <button className="tl-btn" onClick={() => splitAt(outNow.current)} title="Split at playhead (Ctrl+K)"><Scissors size={14} /> <span className="hidden xl:inline">Split</span></button>
-                <button className="tl-btn" onClick={deleteSelection} disabled={!sel || sel.type === 'caption'} title="Delete the selection; the gap closes (Delete)"><Trash2 size={14} /> <span className="hidden xl:inline">Delete</span></button>
+                <button className="tl-btn" onClick={() => splitAt(outNow.current)} title="Split at playhead (Ctrl+K)"><Scissors size={14} /> <span className="hidden 2xl:inline">Split</span></button>
+                <button className="tl-btn" onClick={deleteSelection} disabled={!sel || sel.type === 'caption'} title="Delete the selection; the gap closes (Delete)"><Trash2 size={14} /> <span className="hidden 2xl:inline">Delete</span></button>
                 <button className="tl-btn" onClick={addZoomAtPlayhead} title="Add a punch-in zoom at the playhead (Z)"><ZoomIn size={14} /> <span className="hidden 2xl:inline">Zoom</span></button>
                 <button className="tl-btn" onClick={addText} title="Add text at the playhead (T)"><Type size={14} /> <span className="hidden 2xl:inline">Text</span></button>
                 <button className="tl-btn" onClick={() => trimToPlayhead('start')} title="Remove from the start of this part to the playhead (Q)">⇤ Q</button>
@@ -668,7 +675,7 @@ const Timeline = forwardRef<TimelineApi, Props>(function Timeline(p, ref) {
                         {p.events
                             .filter((e) => (e.type === 'reaction' || e.type === 'chat' || e.type === 'hype' || e.type === 'game') && visible(e.start))
                             .map((e, i) => (
-                                <span key={`l${i}`} className="tl-marker-emoji" style={{ top: top('fx') + 8, left: X(outOf(e.start)) - 7 }} title={e.type === 'chat' ? `Chat spike: ${e.label}` : e.type === 'hype' ? `Hype: “${e.label}”` : e.type === 'game' ? 'WASTED / BUSTED screen' : 'Laugh or reaction'}>
+                                <span key={`l${i}`} className="tl-marker-emoji" style={{ top: top('fx') + (compact ? 4 : 8), left: X(outOf(e.start)) - 7 }} title={e.type === 'chat' ? `Chat spike: ${e.label}` : e.type === 'hype' ? `Hype: “${e.label}”` : e.type === 'game' ? 'WASTED / BUSTED screen' : 'Laugh or reaction'}>
                                     {e.type === 'chat' ? '💬' : e.type === 'hype' ? '🔥' : e.type === 'game' ? '💀' : '😂'}
                                 </span>
                             ))}
@@ -692,7 +699,7 @@ const Timeline = forwardRef<TimelineApi, Props>(function Timeline(p, ref) {
                                 <button
                                     key={`sh${i}`}
                                     className={`tl-pin tl-pin-shake ${sel?.type === 'shake' && sel.i === i ? 'tl-selected' : ''}`}
-                                    style={{ top: top('fx') + 7, left: X(outOf(sh.t)) - 10 }}
+                                    style={{ top: top('fx') + (compact ? 4 : 7), left: X(outOf(sh.t)) - 10 }}
                                     onPointerDown={(e) => { p.setSelection({ type: 'shake', i }); startDrag(e, 'shake', { index: i }); }}
                                     title={sh.kind === 'flash' ? 'Flash' : sh.kind === 'both' ? 'Shake + flash' : 'Shake'}
                                 >
@@ -702,7 +709,7 @@ const Timeline = forwardRef<TimelineApi, Props>(function Timeline(p, ref) {
                         )}
                         {clip.transition && (clip.transition.kind !== 'none' || clip.transition.sound) &&
                             segOut.slice(1).map((r) => (
-                                <span key={`tr${r.seg.id}`} className="tl-trans" style={{ top: top('fx') + 9, left: X(r.start) - 8 }} title={`Transition: ${clip.transition!.kind}${clip.transition!.sound ? ` + ${clip.transition!.sound}` : ''}`}>
+                                <span key={`tr${r.seg.id}`} className="tl-trans" style={{ top: top('fx') + (compact ? 6 : 9), left: X(r.start) - 8 }} title={`Transition: ${clip.transition!.kind}${clip.transition!.sound ? ` + ${clip.transition!.sound}` : ''}`}>
                                     {clip.transition!.kind === 'flash' ? '✦' : clip.transition!.kind === 'shake' ? '⚡' : clip.transition!.kind === 'zoom' ? '🔍' : '♪'}
                                 </span>
                             ))}
@@ -789,7 +796,7 @@ const Timeline = forwardRef<TimelineApi, Props>(function Timeline(p, ref) {
                         {p.bleeps.map((b, i) =>
                             visible(b.start) ? <div key={`b${i}`} className="tl-bleep" style={{ top: top('a1') + 5, height: trackH('a1') - 10, left: X(outOf(b.start)), width: Math.max(3, (outOf(b.end) - outOf(b.start)) * pps) }} title="Bleep" /> : null
                         )}
-                        {!p.energy && <span className="absolute text-[10px] text-white/30" style={{ top: top('a1') + 16, left: X(0) + 8 }}>No waveform for this project</span>}
+                        {!p.energy && <span className="absolute text-[10px] text-white/30" style={{ top: top('a1') + (compact ? 9 : 16), left: X(0) + 8 }}>No waveform for this project</span>}
 
                         {/* A2: sound effects + music */}
                         {p.hasMusic && <div className="tl-music" style={{ top: top('a2') + 6, height: trackH('a2') - 12, left: X(0), width: seqLen * pps }}><Music size={10} /> Music</div>}
@@ -798,7 +805,7 @@ const Timeline = forwardRef<TimelineApi, Props>(function Timeline(p, ref) {
                                 <button
                                     key={`sx${i}`}
                                     className={`tl-pin tl-pin-sfx ${sel?.type === 'sfx' && sel.i === i ? 'tl-selected' : ''}`}
-                                    style={{ top: top('a2') + 4, left: X(outOf(sx.t)) - 10 }}
+                                    style={{ top: top('a2') + (compact ? 3 : 4), left: X(outOf(sx.t)) - 10 }}
                                     onPointerDown={(e) => { p.setSelection({ type: 'sfx', i }); startDrag(e, 'sfx', { index: i }); }}
                                     title={`${SFX_KINDS.find((k) => k.id === sx.kind)?.label}. Drag to move.`}
                                 >

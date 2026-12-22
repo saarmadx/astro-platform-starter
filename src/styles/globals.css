@@ -213,4 +213,16 @@
     .tl-menu-sep { @apply my-1 h-px bg-white/10; }
     .tl-help { @apply hidden border-t border-white/[0.05] px-3 py-1.5 text-[11px] text-white/35 md:block; }
     .tl-help b { @apply font-semibold text-white/60; }
+    /* short laptop windows: give the height to the video (the slimmer timeline rows are set in Timeline.tsx) */
+    @media (min-width: 1024px) and (max-height: 859px) {
+        .ed-header { height: 3rem; }
+        .ed-monitor-bar, .tl-help { display: none; }
+        .ed-stage { padding: 0.5rem; }
+        .ed-monitor-foot { height: 1.75rem; }
+        .tl-toolbar { gap: 0.25rem; padding-block: 0.25rem; }
+        .tl-toolbar .tl-sep { margin-inline: 0; }
+        .ed-tab { padding-block: 0.4rem; }
+        .ed-tabs { gap: 0; padding-block: 0.375rem; }
+    }
+    @media (min-width: 1024px) and (max-width: 1279px) { .tl-range { display: none; } }
 }
