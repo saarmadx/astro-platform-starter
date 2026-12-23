@@ -1,6 +1,6 @@
 // Does the open page survive the connection to the app dropping and coming back (PC sleep)?  node connection.cjs <app folder> <free port>
 const { chromium } = require('playwright'); const { spawn, execSync } = require('child_process'); const [dir, port] = process.argv.slice(2);
 const env = { PATH: process.env.PATH, HOME: process.env.HOME }; const up = async () => { for (let i = 0; i < 100; i++) { try { await fetch(`http://localhost:${port}/studio`); return; } catch { await new Promise((r) => setTimeout(r, 200)); } } };
-const start = () => spawn('node', ['node_modules/astro/bin/astro.mjs', 'dev', '--port', port], { cwd: dir, env, stdio: 'ignore' });
+const start = () => spawn('node', ['node_modules/astro/bin/astro.mjs', 'dev', '--port', port, '--ignore-lock'], { cwd: dir, env, stdio: 'ignore' });
 (async () => { let s = start(); await up(); const b = await chromium.launch(); const p = await b.newPage(); await p.goto(`http://localhost:${port}/studio`); await p.waitForSelector('[data-pill="more"]', { timeout: 40000 }); await p.waitForTimeout(3000); await p.evaluate(() => { window.__mine = 1; });
   s.kill('SIGKILL'); await new Promise((r) => setTimeout(r, 1500)); s = start(); await up(); await p.waitForTimeout(5000); const ok = await p.evaluate(() => window.__mine === 1).catch(() => false); console.log(ok ? 'PASS' : 'FAIL', 'the page stays open when the connection drops for a moment'); await b.close(); s.kill(); })();

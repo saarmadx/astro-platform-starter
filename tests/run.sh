@@ -14,6 +14,8 @@ lane() {
     [ "$t" = server-gone ] && args=("$(cd .. && pwd)" 4346 "$W")
     timeout 1500 node "$t.cjs" "${args[@]}" > "$W/log/$t.log" 2>&1
     bad=$(grep -E '^FAIL|CRASH|Error:' "$W/log/$t.log" | cut -c1-250)
+    grep -q '^PASS' "$W/log/$t.log" || bad="$bad
+FAIL $t did not run: $(tail -c 300 "$W/log/$t.log")"
     echo "$t: $(grep -c '^PASS' "$W/log/$t.log") passed${bad:+
 $bad}"
   done
