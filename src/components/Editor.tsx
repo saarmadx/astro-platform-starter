@@ -260,7 +260,7 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
                     if (st && !replayRef.current && freezing === null) {
                         const b = stickerBox(ctx, st);
                         ctx.save();
-                        ctx.strokeStyle = '#c8ff3d';
+                        ctx.strokeStyle = '#22b8ff';
                         ctx.lineWidth = 3;
                         ctx.setLineDash([8, 6]);
                         ctx.strokeRect(b.x - 4, b.y - 4, b.w + 8, b.h + 8);

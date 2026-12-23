@@ -273,7 +273,7 @@ export default function Home({ projects, running, onCreate, onOpen, onOpenClip, 
                         { id: 'clips', label: '✂ Find clips' },
                         { id: 'captions', label: '💬 Captions only' }
                     ].map((j) => (
-                        <button key={j.id} role="tab" aria-selected={job === j.id} onClick={() => { setJob(j.id as 'clips' | 'captions'); setOpenPill(null); }} className={`rounded-full px-4 py-1.5 text-sm font-bold transition duration-200 ${job === j.id ? 'bg-white text-ink' : 'text-muted hover:text-white'}`}>
+                        <button key={j.id} role="tab" aria-selected={job === j.id} onClick={() => { setJob(j.id as 'clips' | 'captions'); setOpenPill(null); }} className={`rounded-full px-4 py-1.5 text-sm font-bold transition duration-200 ${job === j.id ? 'bg-accent text-ink' : 'text-muted hover:text-white'}`}>
                             {j.label}
                         </button>
                     ))}
@@ -282,7 +282,7 @@ export default function Home({ projects, running, onCreate, onOpen, onOpenClip, 
                 <p className="mt-3 max-w-[640px] text-base text-muted sm:text-[17px]">{captionsOnly ? 'No cutting: you get the same video back with animated captions burned in, plus a captions file (.srt) and the transcript (.txt).' : 'Ocean Flow watches the whole stream, finds the best moments, reframes them and adds animated captions.'}</p>
 
                 <div
-                    className={`mt-8 flex w-full flex-col gap-2 rounded-[18px] border bg-surface p-2.5 transition duration-200 sm:flex-row sm:items-center ${file ? 'border-accent/50 shadow-[0_30px_80px_-40px_rgba(200,255,61,0.35)]' : 'border-line2 shadow-[0_30px_80px_-40px_rgba(200,255,61,0.18)]'}`}
+                    className={`mt-8 flex w-full flex-col gap-2 rounded-[18px] border bg-surface p-2.5 transition duration-200 sm:flex-row sm:items-center ${file ? 'border-accent/50 shadow-[0_30px_80px_-40px_rgba(34,184,255,0.35)]' : 'border-line2 shadow-[0_30px_80px_-40px_rgba(34,184,255,0.18)]'}`}
                     onDragOver={(e) => e.preventDefault()}
                     onDrop={(e) => {
                         e.preventDefault();
@@ -655,7 +655,7 @@ export function Segmented({ value, onChange, items }: { value: string; onChange:
     return (
         <div className="flex flex-wrap gap-1 rounded-xl border border-line bg-surface p-1">
             {items.map((i) => (
-                <button key={i.id} onClick={() => onChange(i.id)} aria-pressed={value === i.id} className={`grow rounded-lg px-3 py-1.5 text-sm font-semibold transition duration-150 ${value === i.id ? 'bg-white text-ink shadow-sm' : 'text-muted hover:bg-white/[0.04] hover:text-white'}`}>
+                <button key={i.id} onClick={() => onChange(i.id)} aria-pressed={value === i.id} className={`grow rounded-lg px-3 py-1.5 text-sm font-semibold transition duration-150 ${value === i.id ? 'bg-accent text-ink shadow-sm' : 'text-muted hover:bg-white/[0.04] hover:text-white'}`}>
                     {i.label}
                 </button>
             ))}

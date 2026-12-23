@@ -55,7 +55,7 @@ export function drawSticker(ctx: CanvasRenderingContext2D, st: Sticker, selected
         ctx.fillText(l, cx, y);
     });
     if (selected) {
-        ctx.strokeStyle = '#c8ff3d';
+        ctx.strokeStyle = '#22b8ff';
         ctx.lineWidth = Math.max(2, W * 0.004);
         ctx.setLineDash([8, 6]);
         ctx.strokeRect(cx - bw / 2 - 4, cy - bh / 2 - 4, bw + 8, bh + 8);

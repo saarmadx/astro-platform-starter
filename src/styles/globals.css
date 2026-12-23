@@ -24,7 +24,7 @@
     --color-raised: #1c1c21;
     --color-line: #26262d;
     --color-line2: #33333b;
-    --color-accent: #c8ff3d;
+    --color-accent: #22b8ff;
     --color-muted: #8d8d98;
 }
 
@@ -37,7 +37,7 @@
         @apply text-4xl font-extrabold sm:text-5xl;
         letter-spacing: -0.035em;
     }
-    ::selection { background: rgb(200 255 61 / 0.35); }
+    ::selection { background: rgb(34 184 255 / 0.35); }
     button, a, input, select, textarea, summary { -webkit-tap-highlight-color: transparent; }
     :focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
     * { scrollbar-width: thin; scrollbar-color: rgb(255 255 255 / 0.15) transparent; }
@@ -59,7 +59,7 @@
     }
 
     .btn-accent {
-        @apply inline-flex items-center justify-center gap-2 rounded-xl bg-white px-5 py-3 font-bold text-ink no-underline transition duration-150 hover:bg-white/85 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100;
+        @apply inline-flex items-center justify-center gap-2 rounded-xl bg-linear-to-r from-[#1fd6ff] to-[#2e9dff] px-5 py-3 font-bold text-ink no-underline transition duration-150 hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed disabled:from-raised disabled:to-raised disabled:text-white/50 disabled:brightness-100 disabled:active:scale-100;
     }
 
     .btn-ghost {
@@ -102,7 +102,7 @@
     .ed-hsep { @apply mx-1 hidden h-5 w-px bg-white/10 sm:block; }
     .ed-hbtn { @apply grid size-9 place-items-center rounded-[10px] border border-line2 bg-raised text-white/75 transition hover:bg-white/10 hover:text-white disabled:opacity-30 disabled:hover:bg-transparent; }
     .ed-title { @apply w-full min-w-0 rounded-md bg-transparent px-2 py-0.5 text-[15px] font-extrabold outline-none transition hover:bg-white/[0.05] focus:bg-white/[0.07]; max-width: 520px; }
-    .ed-export { @apply ml-1 inline-flex h-9 items-center gap-2 rounded-[10px] bg-white px-4 text-sm font-bold text-ink transition hover:bg-white/85 active:scale-[0.98]; }
+    .ed-export { @apply ml-1 inline-flex h-9 items-center gap-2 rounded-[10px] bg-linear-to-r from-[#1fd6ff] to-[#2e9dff] px-4 text-sm font-bold text-ink transition hover:brightness-110 active:scale-[0.98]; }
 
     .ed-main { @apply flex min-h-0 grow flex-col gap-px bg-line lg:flex-row; }
     .ed-monitor { @apply flex min-h-0 min-w-0 grow flex-col; background: radial-gradient(700px 460px at 50% 45%, #17171c, #0d0d10); }
@@ -162,7 +162,7 @@
     .tl-item:active { cursor: grabbing; }
     .tl-title { @apply border-fuchsia-300/50 bg-fuchsia-400/25 text-fuchsia-50; cursor: default; }
     .tl-sticker { @apply border-amber-300/50 bg-amber-400/25 text-amber-50; }
-    .tl-zoom { @apply border-sky-300/50 bg-sky-400/25 text-sky-50; }
+    .tl-zoom { @apply border-orange-300/50 bg-orange-400/25 text-orange-50; }
     .tl-replay { @apply border-violet-300/40 bg-violet-400/20 text-violet-100; cursor: default; }
     .tl-freeze { @apply border-cyan-200/40 bg-cyan-300/15 text-cyan-50; cursor: default; }
     .tl-selected { @apply ring-2 ring-white; }
@@ -178,8 +178,8 @@
 
     .tl-seg { @apply absolute z-[5] overflow-hidden rounded-[7px] border border-[#4a4a5c] bg-[#2a2a35] transition-[box-shadow,border-color]; cursor: pointer; }
     .tl-seg:hover { @apply border-white/50; }
-    .tl-seg-custom { @apply border-accent/60 bg-lime-500/25; }
-    .tl-seg-selected { @apply z-[7] border-white shadow-[0_0_0_2px_#fff,0_0_18px_rgba(200,255,61,0.35)]; }
+    .tl-seg-custom { @apply border-accent/60 bg-accent/25; }
+    .tl-seg-selected { @apply z-[7] border-white shadow-[0_0_0_2px_#fff,0_0_18px_rgba(34,184,255,0.45)]; }
     .tl-film { @apply pointer-events-none absolute inset-0 opacity-55; }
     .tl-film img { @apply absolute top-0 h-full w-auto max-w-none; }
     .tl-seg-label { @apply pointer-events-none absolute inset-x-1 top-1 flex items-center gap-1; }
@@ -191,7 +191,7 @@
     .tl-trim-l { left: 0; }
     .tl-trim-r { right: 0; }
 
-    .tl-cap { @apply absolute z-[5] truncate rounded-[4px] border border-accent/35 bg-accent/[0.12] px-1 text-left text-[10px] leading-none font-semibold text-lime-50 hover:bg-accent/25; }
+    .tl-cap { @apply absolute z-[5] truncate rounded-[4px] border border-accent/35 bg-accent/[0.12] px-1 text-left text-[10px] leading-none font-semibold text-sky-50 hover:bg-accent/25; }
     .tl-audio { @apply pointer-events-none absolute z-[3]; }
     .tl-bleep { @apply pointer-events-none absolute z-[4] rounded-sm bg-red-500/50; }
     .tl-music { @apply pointer-events-none absolute z-[3] flex items-center gap-1 rounded-[4px] border border-pink-300/30 bg-pink-400/15 px-1.5 text-[10px] text-pink-100; }

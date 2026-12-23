@@ -176,12 +176,12 @@ export default function ProjectView({ project, video, progress, error, brand, on
                 <div className="flex flex-wrap items-center gap-2 border-b border-line pb-4">
                     {categories.length > 0 && (
                         <>
-                            <button onClick={() => setFilter('')} className={`h-8 rounded-full border px-3.5 text-[13px] font-bold transition ${!filter ? 'border-white bg-white text-ink' : 'border-line2 text-muted hover:text-white'}`}>
-                                All <span className="opacity-60">{project.clips.length}</span>
+                            <button onClick={() => setFilter('')} className={`h-8 rounded-full border px-3.5 text-[13px] font-bold transition ${!filter ? 'border-accent bg-accent text-ink' : 'border-line2 text-muted hover:text-white'}`}>
+                                All <span className="opacity-75">{project.clips.length}</span>
                             </button>
                             {categories.map(([cat, n]) => (
-                                <button key={cat} onClick={() => setFilter(filter === cat ? '' : cat)} className={`h-8 rounded-full border px-3.5 text-[13px] font-bold transition ${filter === cat ? 'border-white bg-white text-ink' : 'border-line2 text-muted hover:text-white'}`}>
-                                    {catIcon(cat)} {cat} <span className="opacity-60">{n}</span>
+                                <button key={cat} onClick={() => setFilter(filter === cat ? '' : cat)} className={`h-8 rounded-full border px-3.5 text-[13px] font-bold transition ${filter === cat ? 'border-accent bg-accent text-ink' : 'border-line2 text-muted hover:text-white'}`}>
+                                    {catIcon(cat)} {cat} <span className="opacity-75">{n}</span>
                                 </button>
                             ))}
                             <span className="mx-1 hidden h-5 w-px bg-line2 sm:block" />
