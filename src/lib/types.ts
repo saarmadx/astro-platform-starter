@@ -2,7 +2,7 @@ export type Word = { text: string; start: number; end: number };
 export type Segment = { start: number; end: number; text: string };
 export type Energy = { step: number; db: number[] };
 export type Transcript = { language: string; words: Word[]; segments: Segment[]; energy?: Energy };
-export type AudioEvent = { start: number; end: number; type: 'reaction' | 'loud' | 'chat' | 'hype' | 'game'; strength: number; label?: string };
+export type AudioEvent = { start: number; end: number; type: 'reaction' | 'loud' | 'chat' | 'hype' | 'game' | 'visual'; strength: number; label?: string };
 
 export type ContentMode = 'viral' | 'funny' | 'awkward' | 'gaming' | 'rage' | 'insightful' | 'story' | 'hot-takes';
 /** where captions come from: free on this PC, or OpenAI (paid) */
@@ -15,7 +15,7 @@ export type SubScores = { hook: number; flow: number; value: number; shareabilit
 
 /** Picked by the free laugh detector: its score says how strong the moment is, not how it will do online. */
 export const isMoment = (c: { id: string }) => c.id.startsWith('free-');
-export const MOMENT_HELP = 'How much is going on: laughing, loud voices, chat and excited words. It doesn’t predict views.';
+export const MOMENT_HELP = 'How much is going on (laughing, loud voices, chat, excited words, action on screen) and how strong the first seconds are. It doesn’t predict views.';
 
 export type Clip = {
     id: string;
@@ -187,6 +187,8 @@ export type Project = {
         polishBest?: boolean;
         /** look through the picture for GTA's WASTED / BUSTED screens and use them as moments */
         gameScan?: boolean;
+        /** look at the picture for eye-catching moments (on unless switched off) */
+        eyeScan?: boolean;
         /** names and special words to spell right in the captions (one per line or comma) */
         vocab?: string;
         /** effects applied to every clip once they are found (from a template) */
@@ -200,6 +202,8 @@ export type Project = {
     /** stream chat replay: moments where chat exploded */
     /** GTA death/arrest screens found in the picture (seconds into the video) */
     gameScreens?: { t: number; kind: 'wasted' }[];
+    /** eye-catching moments found in the picture: flashes, sudden action, big reactions on camera */
+    visual?: import('./eyecatch').VisualMoment[];
     chat?: { name: string; spikes: { t: number; count: number; laughs: number }[]; /** the messages, to show on screen */ messages?: { t: number; text: string; user?: string }[] };
     /** captions finished so far, so a stopped run can continue where it left off */
     partial?: { key: string; words: Word[]; db: number[] | null; nextChunk: number };

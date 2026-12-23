@@ -673,10 +673,10 @@ const Timeline = forwardRef<TimelineApi, Props>(function Timeline(p, ref) {
 
                         {/* FX: zooms, shakes, replay, freeze, laughs */}
                         {p.events
-                            .filter((e) => (e.type === 'reaction' || e.type === 'chat' || e.type === 'hype' || e.type === 'game') && visible(e.start))
+                            .filter((e) => (e.type === 'reaction' || e.type === 'chat' || e.type === 'hype' || e.type === 'game' || e.type === 'visual') && visible(e.start))
                             .map((e, i) => (
-                                <span key={`l${i}`} className="tl-marker-emoji" style={{ top: top('fx') + (compact ? 4 : 8), left: X(outOf(e.start)) - 7 }} title={e.type === 'chat' ? `Chat spike: ${e.label}` : e.type === 'hype' ? `Hype: “${e.label}”` : e.type === 'game' ? 'WASTED / BUSTED screen' : 'Laugh or reaction'}>
-                                    {e.type === 'chat' ? '💬' : e.type === 'hype' ? '🔥' : e.type === 'game' ? '💀' : '😂'}
+                                <span key={`l${i}`} className="tl-marker-emoji" style={{ top: top('fx') + (compact ? 4 : 8), left: X(outOf(e.start)) - 7 }} title={e.type === 'chat' ? `Chat spike: ${e.label}` : e.type === 'hype' ? `Hype: “${e.label}”` : e.type === 'game' ? 'WASTED / BUSTED screen' : e.type === 'visual' ? `Catches the eye: ${e.label}` : 'Laugh or reaction'}>
+                                    {e.type === 'chat' ? '💬' : e.type === 'hype' ? '🔥' : e.type === 'game' ? '💀' : e.type === 'visual' ? '👁' : '😂'}
                                 </span>
                             ))}
                         {(clip.zooms ?? []).map((z, i) =>

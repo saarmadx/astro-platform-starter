@@ -19,6 +19,6 @@ $bad}"
 }
 if [ $# -gt 0 ]; then lane "$@"; else
   # two at a time: more would slow the videos down and make the timing checks unreliable
-  lane hookseries midreplay action reliability connection & lane newui regress look gtaapp chat sizes & wait
+  lane hookseries midreplay action reliability connection & lane finding eyecatch newui regress look gtaapp chat sizes & wait
 fi
 echo "Pictures, videos and logs: $W"

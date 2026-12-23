@@ -8,7 +8,7 @@ import { applyFx } from '../lib/presets';
 import { makeFaceZooms, withFaceZooms } from '../lib/facezoom';
 import { loadStylePrefs } from '../lib/stylePrefs';
 import { fixTranscript } from '../lib/vocab';
-import { scanGameScreens } from '../lib/gameScreens';
+import { scanPicture } from '../lib/eyecatch';
 import { analyseAction } from '../lib/action';
 import { cancelTranscription, cleanWords } from '../lib/localAsr';
 import { backupText, DEFAULT_BRAND, deleteProject, getProject, listProjects, loadBrand, markBackup, onOtherWindow, restoreSettings, saveBrand, saveProject, settingsDiffer, WINDOW_ID } from '../lib/store';
@@ -261,14 +261,20 @@ export default function Studio() {
                 if (live()) setView((v) => (v.name === 'project' && v.id === p.id ? { name: 'editor', id: p.id, clipId: 'whole' } : v));
                 return;
             }
-            // optional: GTA death/arrest screens in the picture become moments too
-            if (o.gameScan && !p.gameScreens) {
-                step('Looking for WASTED / BUSTED screens', 0.52);
+            // look at the picture too: explosions, sudden action, big reactions on camera, and
+            // (optional) GTA's death/arrest screens. One pass finds them all.
+            const wantEye = o.eyeScan !== false && !p.visual;
+            const wantGame = !!o.gameScan && !p.gameScreens;
+            if (wantEye || wantGame) {
+                const label = o.gameScan ? 'Looking for WASTED / BUSTED screens and eye-catching moments' : 'Looking for eye-catching moments';
+                step(label, 0.5);
                 let gv: HTMLVideoElement | null = null;
                 try {
+                    // the facecam is judged on its own: a jump or a fall there is a reaction, not game action
+                    const cam = p.style.facecam ?? (wantEye ? await detectFacecam(url, p.duration).catch(() => null) : null) ?? undefined;
                     gv = await openVideo(url);
-                    const found = await scanGameScreens(gv, p.duration, (r) => step(`Looking for WASTED / BUSTED screens · ${Math.round(r * 100)}%`, 0.5 + 0.04 * r), () => !live());
-                    if (live()) save({ gameScreens: found });
+                    const found = await scanPicture(gv, p.duration, cam, (r) => step(`${label} · ${Math.round(r * 100)}%`, 0.5 + 0.04 * r), () => !live());
+                    if (live()) save({ ...(wantEye ? { visual: found.visual } : {}), ...(o.gameScan ? { gameScreens: found.screens } : {}) });
                 } catch {
                     /* the picture couldn't be read: clips are still found from the sound */
                 } finally {
@@ -284,12 +290,12 @@ export default function Studio() {
             save({ status: 'clipping' });
             let clips: Clip[];
             if (picker === 'laughs') {
-                step('Finding the biggest laughs', 0.55);
+                step('Finding the best moments', 0.55);
                 clips = pickByLaughs(p.transcript!, projectEvents(p), o, p.duration);
                 if (clips.length === 0) throw new Error('No laughs or loud reactions were found. Try "With Claude chat" to pick clips from what is said.');
             } else {
                 step('AI is finding the best moments', 0.55);
-                clips = await findClips(p.transcript!, o, accessCode);
+                clips = await findClips(p.transcript!, projectEvents(p), o, accessCode);
                 if (clips.length === 0) throw new Error('The AI did not find any clips. Try a different clip length.');
             }
             if (live()) await finish(p, clips, url);

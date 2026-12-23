@@ -10,7 +10,7 @@ const client = new Anthropic(); // reads ANTHROPIC_API_KEY from the environment
 const MODEL = 'claude-opus-5-5';
 
 type Segment = { start: number; end: number; text: string };
-type AudioEvent = { start: number; end: number; type: 'reaction' | 'loud'; strength: number };
+type AudioEvent = import('../../lib/types').AudioEvent;
 type Mode = import('../../lib/types').ContentMode;
 
 // ---------- schemas ----------
@@ -136,7 +136,14 @@ export const POST: APIRoute = async ({ request }) => {
     };
     const segments = body.segments ?? [];
     if (segments.length === 0) return json({ error: 'Transcript is empty.' }, 400);
-    const events = (body.events ?? []).filter((e) => e && e.end > e.start).slice(0, 300);
+    let events = (body.events ?? []).filter((e) => e && e.end > e.start);
+    // very long streams: every chat spike, game screen and picture moment stays, the rest is thinned out
+    if (events.length > 700) {
+        const rare = events.filter((e) => e.type === 'chat' || e.type === 'game' || e.type === 'visual');
+        const rest = events.filter((e) => !rare.includes(e));
+        const every = Math.ceil(rest.length / Math.max(100, 700 - rare.length));
+        events = [...rare, ...rest.filter((_, i) => i % every === 0)].sort((a, b) => a.start - b.start);
+    }
     const mode: Mode = body.mode && body.mode in MODE_GUIDE ? body.mode : 'viral';
     const modes: Mode[] = (body.modes ?? []).filter((m) => m in MODE_GUIDE).slice(0, 8);
     if (!modes.length) modes.push(mode);
@@ -170,6 +177,8 @@ export const POST: APIRoute = async ({ request }) => {
         const final = await ask<{ clips: Clip[] }>(
             system,
             `${reviewed}\n\nYou are the final editor. Each candidate above includes the transcript around it. For each one, judge honestly whether it truly works as a standalone clip for a stranger${laughy ? ' (would they actually laugh or cringe?)' : ''}. Then ${countRule(modes, maxClips)}, and drop anything weak even if that leaves fewer clips.
+
+Rank by one question: would a stranger who sees only the first 3 seconds stop scrolling, and would they still be there at the end?
 
 For every clip you keep:
 - Fix the start and end using the transcript timestamps: start right at the hook or setup, end right after the payoff${laughy ? ' or laugh, keeping any reaction that follows the punchline' : ''}.

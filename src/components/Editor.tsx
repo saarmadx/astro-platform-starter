@@ -131,7 +131,7 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
         () => (clip ? groupWords(displayWords(words, clip, style, project.speakers, false), perLine(style)) : []),
         [words, clip?.start, clip?.end, clip?.cuts, clip?.segs, clip?.keywords, style, project.speakers]
     );
-    const events = useMemo(() => projectEvents(project), [project.transcript, project.chat]);
+    const events = useMemo(() => projectEvents(project), [project.transcript, project.chat, project.visual, project.gameScreens]);
     const bleeps = useMemo(() => (style.censor === 'bleep' && clip ? bleepSpans(words.filter((w) => w.end > clip.start && w.start < clip.end)) : []), [style.censor, words, clip?.start, clip?.end]);
     const preview = outputSize(style.aspect, 540);
 

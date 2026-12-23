@@ -1,6 +1,6 @@
 // Spots GTA's death and arrest screens ("WASTED", "BUSTED"): the picture suddenly turns grey and big
 // red letters appear in the middle. Those are often the funniest moments even when nobody laughs.
-// Works from the picture alone, by looking at a small copy of one frame every second or two.
+// Works from the picture alone; eyecatch.ts looks through the video and asks this for every frame.
 
 export type GameScreen = { t: number; kind: 'wasted' };
 
@@ -40,51 +40,3 @@ export function frameSigns(data: Uint8ClampedArray, w: number, h: number): { gre
 
 /** Is this frame a death/arrest screen? (a facecam corner may stay in colour, so not every pixel is grey) */
 export const isWastedFrame = (s: { grey: number; redMiddle: number; redWidth: number }) => s.grey > 0.72 && s.redMiddle > 0.02 && s.redWidth > 0.25;
-
-function seek(v: HTMLVideoElement, t: number): Promise<boolean> {
-    return new Promise((resolve) => {
-        const timer = setTimeout(() => done(false), 4000);
-        function done(ok: boolean) {
-            clearTimeout(timer);
-            v.removeEventListener('seeked', on);
-            resolve(ok);
-        }
-        const on = () => done(true);
-        v.addEventListener('seeked', on);
-        v.currentTime = t;
-    });
-}
-
-/**
- * Looks through the whole video for death/arrest screens. One look per second (every 2 s for videos
- * over half an hour). Returns when each one appears.
- */
-export async function scanGameScreens(v: HTMLVideoElement, duration: number, onProgress: (r: number) => void, isCancelled: () => boolean = () => false): Promise<GameScreen[]> {
-    const step = duration > 1800 ? 2 : 1;
-    const w = 128;
-    const h = Math.max(32, Math.round((w * (v.videoHeight || 9)) / (v.videoWidth || 16)));
-    const canvas = document.createElement('canvas');
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
-    const found: GameScreen[] = [];
-    let last = -Infinity;
-    let misses = 0;
-    for (let t = 0.5; t < duration; t += step) {
-        if (isCancelled()) break;
-        if (!(await seek(v, t))) {
-            if (++misses >= 5) break; // the video can't be read: give up quietly
-            continue;
-        }
-        misses = 0;
-        ctx.drawImage(v, 0, 0, w, h);
-        if (isWastedFrame(frameSigns(ctx.getImageData(0, 0, w, h).data, w, h))) {
-            // the same screen stays up a few seconds: only its first appearance counts
-            if (t - last > 8) found.push({ t, kind: 'wasted' });
-            last = t;
-        }
-        if (Math.round(t / step) % 30 === 0) onProgress(t / duration);
-    }
-    onProgress(1);
-    return found;
-}

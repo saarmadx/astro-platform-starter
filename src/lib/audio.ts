@@ -3,6 +3,7 @@
 // strongest sign that something funny just happened.
 import { chatEvents } from './chat';
 import { hypeEvents } from './moments';
+import { VISUAL_LABEL, type VisualMoment } from './eyecatch';
 import type { AudioEvent, Energy, Word } from './types';
 
 export const ENERGY_STEP = 0.25; // seconds per loudness sample
@@ -85,10 +86,11 @@ export function findAudioEvents(energy: Energy | undefined, words: Word[]): Audi
 }
 
 /** Laughs/reactions from the audio plus spikes from a stream chat replay, if one was added. */
-export function projectEvents(p: { transcript?: { energy?: Energy; words: Word[] }; chat?: { spikes: { t: number; count: number; laughs: number }[] }; gameScreens?: { t: number; kind: 'wasted' }[] }): AudioEvent[] {
+export function projectEvents(p: { transcript?: { energy?: Energy; words: Word[] }; chat?: { spikes: { t: number; count: number; laughs: number }[] }; gameScreens?: { t: number; kind: 'wasted' }[]; visual?: VisualMoment[] }): AudioEvent[] {
     const audio = p.transcript ? findAudioEvents(p.transcript.energy, p.transcript.words) : [];
     const hype = p.transcript ? hypeEvents(p.transcript.words) : [];
     // a WASTED / BUSTED screen: the action that led to it is just before, the reaction just after
     const game: AudioEvent[] = (p.gameScreens ?? []).map((g) => ({ start: Math.max(0, g.t - 1.5), end: g.t + 3, type: 'game', strength: 8, label: 'WASTED/BUSTED screen' }));
-    return [...audio, ...hype, ...chatEvents(p.chat?.spikes), ...game].sort((a, b) => a.start - b.start);
+    const visual: AudioEvent[] = (p.visual ?? []).map((v) => ({ start: Math.max(0, v.t - 0.8), end: v.t + 1.5, type: 'visual', strength: v.strength, label: VISUAL_LABEL[v.kind] }));
+    return [...audio, ...hype, ...chatEvents(p.chat?.spikes), ...game, ...visual].sort((a, b) => a.start - b.start);
 }

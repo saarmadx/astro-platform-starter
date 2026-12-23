@@ -110,6 +110,8 @@ export default function Home({ projects, running, onCreate, onOpen, onOpenClip, 
     // look for WASTED / BUSTED screens: on by itself for gaming and rage clips (can be switched off)
     const [gameScan, setGameScan] = useState(false);
     const gameTouched = useRef(false);
+    // look at the picture for eye-catching moments (on unless you switch it off)
+    const [eyeScan, setEyeScan] = useState(true);
     // redo the clips' captions with Best: on by itself when the graphics card makes it quick
     const [polishBest, setPolishBest] = useState(false);
     const polishTouched = useRef(false);
@@ -229,7 +231,7 @@ export default function Home({ projects, running, onCreate, onOpen, onOpenClip, 
                     highlight: tpl.defaultHighlight,
                     keepShape: captionsOnly && keepShape,
                     preset,
-                    options: { minSeconds: len.min, maxSeconds: len.max, maxClips, topic, mode: modes[0], modes, picker, asr, language, asrQuality, captionsOnly, speedBoost: speedBoost && asr === 'local' && !captionsOnly, faceZoom: faceZoom && !captionsOnly, gameScan: gameScan && !captionsOnly, polishBest: polishBest && asr === 'local' && !captionsOnly, vocab: vocab.trim() || undefined }
+                    options: { minSeconds: len.min, maxSeconds: len.max, maxClips, topic, mode: modes[0], modes, picker, asr, language, asrQuality, captionsOnly, speedBoost: speedBoost && asr === 'local' && !captionsOnly, faceZoom: faceZoom && !captionsOnly, gameScan: gameScan && !captionsOnly, eyeScan: eyeScan && !captionsOnly, polishBest: polishBest && asr === 'local' && !captionsOnly, vocab: vocab.trim() || undefined }
                 }))
             );
             // a batch stays on this page: get ready for the next one (videos that didn't work stay named below)
@@ -443,10 +445,17 @@ export default function Home({ projects, running, onCreate, onOpen, onOpenClip, 
                                                 </span>
                                             </label>
                                             <label className="flex cursor-pointer items-start gap-2 rounded-xl border border-line2 bg-raised px-3 py-2.5 text-sm transition hover:border-white/25">
+                                                <input type="checkbox" className="mt-1 accent-[var(--color-accent)]" checked={eyeScan} onChange={(e) => setEyeScan(e.target.checked)} data-eye-scan />
+                                                <span>
+                                                    <b>👁 Look for eye-catching moments in the picture</b>
+                                                    <span className="block text-xs text-muted">Watches the video too, not just the sound: explosions, sudden action, and you jumping up on camera. Adds about 1–3 minutes per hour of video.</span>
+                                                </span>
+                                            </label>
+                                            <label className="flex cursor-pointer items-start gap-2 rounded-xl border border-line2 bg-raised px-3 py-2.5 text-sm transition hover:border-white/25">
                                                 <input type="checkbox" className="mt-1 accent-[var(--color-accent)]" checked={gameScan} onChange={(e) => { gameTouched.current = true; setGameScan(e.target.checked); }} data-game-scan />
                                                 <span>
                                                     <b>💀 Spot WASTED / BUSTED screens (GTA)</b>
-                                                    <span className="block text-xs text-muted">Looks through the picture for death and arrest screens and makes clips of them too, even when nobody laughs. Adds about 1–3 minutes per hour of video.</span>
+                                                    <span className="block text-xs text-muted">Looks through the picture for death and arrest screens and makes clips of them too, even when nobody laughs. Takes no extra time when the option above is on.</span>
                                                 </span>
                                             </label>
                                         </Option>

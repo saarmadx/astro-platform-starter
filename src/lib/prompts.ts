@@ -68,9 +68,20 @@ Timing: start a few seconds before what triggers it, end 1 to 2 seconds after th
     'hot-takes': `Find the boldest opinions and debates: controversial takes, disagreements, predictions and strong reactions that make viewers want to comment. Each clip must state the take clearly and include the best argument for it.`
 };
 
+/** What makes someone stop scrolling. Goes for every kind of clip. */
+export const EYE_CATCHING = `What catches people's eyes (use this to choose AND to rank):
+- The first 3 seconds decide everything. The best openings are something happening right away (a scream, a crash, a shocked face), a question the viewer needs answered, a bold or strange claim, or a promise ("watch this", "I'm about to..."). If the opening line would not stop you, move the start to a stronger line or pick another moment.
+- Contrast: calm, then suddenly chaos. Confidence, then an instant fail. Quiet, then a scream.
+- Something to see: explosions, crashes, falls, chases, someone jumping out of their chair. ((ON SCREEN ...)) markers tell you where the picture suddenly changed.
+- A question the viewer needs answered (will they make it? what did they say?) that is only answered near the end.
+- Strong emotion on a real person: shock, rage, laughing until they can't talk.
+- Something people would send to a friend or argue about in the comments.
+Score honestly: 90+ only if you would bet on it, 70-89 good, under 60 not worth posting (leave those out).`;
+
 export const BASE_RULES = `General rules:
 - Every clip must work for someone who has not seen the rest of the video.
 - The first 3 seconds must hook: a bold line, a question, a laugh, a surprise. Never start mid-sentence or on filler ("so", "um", "yeah").
+- No dead air: skip slow lead-ins, and don't pick a stretch where nothing happens for more than a few seconds.
 - End on a complete thought or a punchline, never mid-sentence.
 - Start and end times must come from the transcript timestamps.
 - Clips must not overlap.
@@ -92,6 +103,8 @@ export function annotate(segments: Segment[], events: AudioEvent[], from = 0, to
                     ? `((HYPE: excited words: "${e.label ?? ''}"))`
                   : e.type === 'game'
                     ? `((GAME: a WASTED or BUSTED screen appeared: the player just died or got arrested))`
+                    : e.type === 'visual'
+                      ? `((ON SCREEN: ${e.label ?? 'something eye-catching'}))`
                   : `((LOUD: raised voices, ${len}s))`;
         lines.push({ t: e.start + 0.001, text: `[${e.start.toFixed(1)}] ${label}` });
     }
@@ -120,7 +133,9 @@ export function systemPrompt(mode: Mode | Mode[]): string {
 
 ${modesGuide(modes)}
 
-Markers in the transcript: ((REACTION)) laughter or a loud reaction with few words, ((LOUD)) raised voices, ((HYPE)) excited exclamations like "no way" or "bro what", ((CHAT SPIKE)) the live chat exploded. Several markers close together are the strongest evidence of a great moment; a marker alone is only a hint, so check that the words around it really work as a clip.
+Markers in the transcript: ((REACTION)) laughter or a loud reaction with few words, ((LOUD)) raised voices, ((HYPE)) excited exclamations like "no way" or "bro what", ((CHAT SPIKE)) the live chat exploded, ((ON SCREEN)) the picture suddenly changed: an explosion or flash, sudden action, or the person on camera moving a lot. You can't see the picture, so use what is said around an ((ON SCREEN)) marker to judge it. Several markers close together are the strongest evidence of a great moment; a marker alone is only a hint, so check that the words around it really work as a clip.
+
+${EYE_CATCHING}
 
 ${BASE_RULES}`;
 }
@@ -142,7 +157,7 @@ export function chatPrompt(
 ${annotate(segments, events)}
 </transcript>
 
-Read the whole transcript, consider many candidate moments, then ${countRule(modes, o.maxClips)}. Each clip must be between ${o.minSeconds} and ${o.maxSeconds} seconds.${laughy ? ' Ask yourself for each one: would a stranger actually laugh or cringe?' : ''}${focus}
+Read the whole transcript and first list at least three times as many candidate moments as needed for yourself. Compare them against each other: would a stranger who sees only the first 3 seconds stop scrolling, and still be there at the end? Then ${countRule(modes, o.maxClips)}. Each clip must be between ${o.minSeconds} and ${o.maxSeconds} seconds.${laughy ? ' Ask yourself for each one: would a stranger actually laugh or cringe?' : ''}${focus}
 
 For each clip: fix the start and end from the transcript timestamps (start at the hook or setup, end right after the payoff${laughy ? ' or laugh' : ''}), score it 0-100 honestly with four part scores (hook, flow, value = how ${laughy ? 'funny' : 'valuable or entertaining'} it is, shareability), write a specific title, quote the hook line, give 3-6 keywords (single words actually spoken in the clip), 2-4 emoji each tied to one spoken word, and 3 alternative titles in different styles (a quote, a question, a "POV:" or reaction style).
 

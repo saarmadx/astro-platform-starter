@@ -1,7 +1,7 @@
-import { ENERGY_STEP, findAudioEvents, loudness } from './audio';
+import { ENERGY_STEP, loudness } from './audio';
 import { cleanWords, decode16k, NEEDS_F16, segmentsFromWords, STUCK, transcribeChunk, usingGpu } from './localAsr';
 import { extractAudioChunks, extractAudioRanges } from './video';
-import type { AsrQuality, Clip, Project, Transcript, Word } from './types';
+import type { AsrQuality, AudioEvent, Clip, Project, Transcript, Word } from './types';
 
 export type LocalResume = { words: Word[]; db: number[] | null; nextChunk: number };
 
@@ -193,13 +193,15 @@ export async function recaptionRanges(
 
 export async function findClips(
     transcript: Transcript,
+    /** everything noticed in the sound, the chat and the picture */
+    events: AudioEvent[],
     options: Project['options'],
     accessCode: string
 ): Promise<Clip[]> {
     const res = await fetch('/api/highlights', {
         method: 'POST',
         headers: { 'content-type': 'application/json', ...headers(accessCode) },
-        body: JSON.stringify({ segments: transcript.segments, events: findAudioEvents(transcript.energy, transcript.words), duration: transcript.segments.at(-1)?.end ?? 0, ...options })
+        body: JSON.stringify({ segments: transcript.segments, events, duration: transcript.segments.at(-1)?.end ?? 0, ...options })
     });
     if (!res.ok) throw new Error(await readError(res));
     const data = (await res.json()) as { clips: Omit<Clip, 'id'>[] };
