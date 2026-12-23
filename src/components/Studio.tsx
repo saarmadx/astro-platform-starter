@@ -17,7 +17,7 @@ import { clearLeftovers, enqueueExport, leftoverExports, type SavedExport } from
 import type { Aspect, Brand, Clip, Project, StyleSettings } from '../lib/types';
 import BrandKit from './BrandKit';
 import Editor from './Editor';
-import { CalendarDays, Home as HomeIcon, Palette, Scissors } from 'lucide-react';
+import { CalendarDays, Home as HomeIcon, Palette } from 'lucide-react';
 import Planner from './Planner';
 import Home, { type NewProjectInput } from './Home';
 import ProjectView, { saveBlob } from './ProjectView';
@@ -122,7 +122,7 @@ export default function Studio() {
         return () => window.removeEventListener('beforeunload', warn);
     }, [unsaved.length]);
 
-    // a second ClipHeist window: take over what it saves, so the two never undo each other's work
+    // a second Ocean Flow window: take over what it saves, so the two never undo each other's work
     useEffect(() => {
         const pull = async (id: string) => {
             for (;;) {
@@ -180,7 +180,7 @@ export default function Studio() {
         const job = workingElsewhere(project.id).then((busy) => {
             if (busy) {
                 setProgress((pr) => { const n = { ...pr }; delete n[project.id]; return n; });
-                setErrors((e) => ({ ...e, [project.id]: 'Another ClipHeist window is already working on this video. Let it finish there.' }));
+                setErrors((e) => ({ ...e, [project.id]: 'Another Ocean Flow window is already working on this video. Let it finish there.' }));
                 return;
             }
             return holdWhile(project.id, () => runJob(project, file, url, retranscribe));
@@ -528,7 +528,7 @@ export default function Studio() {
         if (openId && known) void reconnect(openId, false);
     }, [openId, known]);
 
-    // exports that were still waiting when ClipHeist was closed
+    // exports that were still waiting when Ocean Flow was closed
     const [leftovers, setLeftovers] = useState<SavedExport[]>([]);
     const [leftoverNote, setLeftoverNote] = useState('');
     useEffect(() => void leftoverExports().then(setLeftovers).catch(() => {}), []);
@@ -558,7 +558,7 @@ export default function Studio() {
     }
 
     function downloadBackup() {
-        saveBlob(new Blob([backupText(projectsRef.current)], { type: 'application/json' }), `clipheist-backup-${new Date().toISOString().slice(0, 10)}.json`);
+        saveBlob(new Blob([backupText(projectsRef.current)], { type: 'application/json' }), `ocean-flow-backup-${new Date().toISOString().slice(0, 10)}.json`);
         markBackup();
     }
     /** Adds the projects that aren't here yet. Projects you already have are never overwritten. */
@@ -643,8 +643,8 @@ export default function Studio() {
                 <header className="sticky top-0 z-40 border-b border-line bg-ink/85 backdrop-blur-md">
                     <div className="mx-auto flex h-16 w-full max-w-[1400px] items-center gap-2 px-4 sm:gap-6 sm:px-8">
                         <a href="/" className="flex shrink-0 items-center gap-2.5 text-[17px] font-extrabold tracking-tight no-underline">
-                            <span className="grid size-8 place-items-center rounded-[9px] bg-accent text-ink"><Scissors size={16} strokeWidth={2.5} /></span>
-                            <span className="hidden sm:inline">ClipHeist</span>
+                            <img src="/app/ocean-flow-mark.png" alt="" width={32} height={32} className="size-8" />
+                            <span className="hidden sm:inline">Ocean Flow</span>
                         </a>
                         <nav className="flex min-w-0 gap-1 overflow-x-auto">
                             <NavButton active={view.name === 'home' || view.name === 'project'} onClick={() => setView({ name: 'home' })}>
@@ -670,14 +670,14 @@ export default function Studio() {
 
             {unsaved.length > 0 && (
                 <div role="alert" className="flex flex-wrap items-center gap-3 bg-red-500/20 px-4 py-2.5 text-sm text-red-50 sm:px-8" data-unsaved>
-                    <span className="grow"><b>Your last changes are not saved.</b> Your disk may be full. Free some space, then try again. Don’t close ClipHeist yet.</span>
+                    <span className="grow"><b>Your last changes are not saved.</b> Your disk may be full. Free some space, then try again. Don’t close Ocean Flow yet.</span>
                     <button className="btn-ghost !py-1.5" onClick={saveAgain}>Try again</button>
                     <button className="btn-ghost !py-1.5" onClick={downloadBackup}>Download a backup</button>
                 </div>
             )}
             {todo.length > 0 && view.name !== 'editor' && (
                 <div className="flex flex-wrap items-center gap-3 border-b border-line bg-surface px-4 py-2.5 text-sm sm:px-8" data-leftover-exports>
-                    <span className="grow"><b>{todo.length === 1 ? '1 export was' : `${todo.length} exports were`} not finished</b> when ClipHeist closed.{leftoverNote && <span className="text-amber-200"> {leftoverNote}</span>}</span>
+                    <span className="grow"><b>{todo.length === 1 ? '1 export was' : `${todo.length} exports were`} not finished</b> when Ocean Flow closed.{leftoverNote && <span className="text-amber-200"> {leftoverNote}</span>}</span>
                     <button className="btn-accent !py-1.5" onClick={continueExports}>Continue</button>
                     <button className="btn-ghost !py-1.5" onClick={() => { void clearLeftovers(); setLeftovers([]); }}>Forget them</button>
                 </div>

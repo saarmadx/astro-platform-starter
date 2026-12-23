@@ -18,7 +18,7 @@ const probe = (f) => +execSync(`ffprobe -v error -show_entries format=duration -
   await page.evaluate(() => new Promise((r) => { const q = indexedDB.deleteDatabase('clipsmith'); q.onsuccess = q.onerror = q.onblocked = () => r(); }));
   await page.evaluate(() => localStorage.clear());
   await page.reload(); await page.waitForSelector('text=Turn one long video');
-  check('home loads with new name', (await page.title()).includes('ClipHeist'));
+  check('home loads with new name', (await page.title()).includes('Ocean Flow'));
   // ---- Get clips with the laugh detector
   await page.setInputFiles('main input[type=file][multiple]', S + '/hs.mp4'); await page.waitForSelector('text=click to change');
   await page.$('[data-pill="pick"][aria-expanded="false"]').then((e) => e && e.click()).then(() => page.click('button:has-text("Laugh detector")'));

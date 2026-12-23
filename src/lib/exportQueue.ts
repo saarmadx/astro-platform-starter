@@ -18,7 +18,7 @@ export type ExportJob = {
     /** makes the file; the result is downloaded as `filename` */
     run: (onProgress: (r: number) => void) => Promise<Blob>;
     filename: string;
-    /** settings to make this export again after ClipHeist was closed */
+    /** settings to make this export again after Ocean Flow was closed */
     again?: { quality: 720 | 1080 | 1440; fps?: 30 | 60 };
     save: (blob: Blob, name: string) => void;
 };
@@ -27,7 +27,7 @@ let jobs: ExportJob[] = [];
 const listeners = new Set<() => void>();
 let running = false;
 
-// ---------- exports that were still waiting when ClipHeist was closed ----------
+// ---------- exports that were still waiting when Ocean Flow was closed ----------
 
 export type SavedExport = Pick<ExportJob, 'label' | 'projectId' | 'clipId' | 'group' | 'filename'> & { again: NonNullable<ExportJob['again']> };
 const SAVED = 'clipsmith.exports.';

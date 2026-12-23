@@ -17,16 +17,16 @@ const { title, description = 'Turn long videos into short, captioned clips for Y
         <title>{title}</title>
         <meta name="description" content={description} />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+        <link rel="icon" type="image/png" href="/app/ocean-flow-192.png" />
         <link rel="manifest" href="/app/manifest.webmanifest" />
         <meta name="theme-color" content="#0e1014" />
-        <link rel="apple-touch-icon" href="/app/icon-192.png" />
+        <link rel="apple-touch-icon" href="/app/ocean-flow-192.png" />
     </head>
     <body class="min-h-screen font-sans text-white antialiased">
         <header class="mx-auto flex max-w-7xl items-center justify-between px-4 py-5 sm:px-8">
             <a href="/" class="flex items-center gap-2 text-lg font-extrabold no-underline">
-                <span class="grid size-8 place-items-center rounded-lg bg-accent text-ink">✂</span>
-                ClipHeist
+                <img src="/app/ocean-flow-mark.png" alt="" width="32" height="32" class="size-8" />
+                Ocean Flow
             </a>
             <nav class="flex items-center gap-2">
                 <a href="/#how" class="hidden px-3 text-sm text-muted no-underline hover:text-white sm:inline">How it works</a>
@@ -34,6 +34,6 @@ const { title, description = 'Turn long videos into short, captioned clips for Y
             </nav>
         </header>
         <main class="mx-auto max-w-7xl px-4 pb-16 sm:px-8"><slot /></main>
-        <footer class="mx-auto max-w-7xl px-4 py-8 text-sm text-muted sm:px-8">© {new Date().getFullYear()} ClipHeist</footer>
+        <footer class="mx-auto max-w-7xl px-4 py-8 text-sm text-muted sm:px-8">© {new Date().getFullYear()} Ocean Flow</footer>
     </body>
 </html>

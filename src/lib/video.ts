@@ -226,7 +226,7 @@ async function hasAudio(file: File): Promise<boolean> {
 /** Why the sound could not be read, in plain words. */
 async function audioError(file: File): Promise<Error> {
     const sound = await hasAudio(file).catch(() => true);
-    return new Error(sound ? 'Could not read the audio track. Is this a valid video file?' : 'This video has no sound. ClipHeist finds clips and makes captions from the sound, so record it with audio on (in OBS: check that Desktop Audio and Mic are not muted).');
+    return new Error(sound ? 'Could not read the audio track. Is this a valid video file?' : 'This video has no sound. Ocean Flow finds clips and makes captions from the sound, so record it with audio on (in OBS: check that Desktop Audio and Mic are not muted).');
 }
 
 const even = (v: number) => Math.max(2, Math.floor(v / 2) * 2);

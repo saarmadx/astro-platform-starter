@@ -42,7 +42,7 @@ type Message = { from: string; type: 'saved' | 'deleted'; id: string };
 const channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('clipsmith');
 const tell = (type: Message['type'], id: string) => channel?.postMessage({ from: WINDOW_ID, type, id } satisfies Message);
 
-/** Another ClipHeist window saved or deleted a project. */
+/** Another Ocean Flow window saved or deleted a project. */
 export function onOtherWindow(fn: (type: Message['type'], id: string) => void): () => void {
     if (!channel) return () => {};
     const on = (e: MessageEvent<Message>) => e.data?.from !== WINDOW_ID && fn(e.data.type, e.data.id);

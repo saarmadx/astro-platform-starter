@@ -65,7 +65,7 @@ export const TEMPLATES: CaptionTemplate[] = [
     { id: 'bounce', name: 'Bounce', font: 'Rubik Black', cssFont: 'CapRubik', size: 0.082, uppercase: true, color: '#ffffff', outline: 0.15, shadow: true, active: 'color', pop: true, activeScale: 1.35, lineBox: false, defaultHighlight: '#ffe600' },
     { id: 'settle', name: 'Settle', font: 'Montserrat ExtraBold', cssFont: 'CapMontserrat', size: 0.08, uppercase: true, color: '#ffffff', outline: 0.14, shadow: true, active: 'color', pop: false, lineBox: false, settle: 1.05, defaultHighlight: '#ffe600' },
     { id: 'karaoke', name: 'Karaoke', font: 'Montserrat ExtraBold', cssFont: 'CapMontserrat', size: 0.075, uppercase: true, color: '#9aa0aa', outline: 0.12, shadow: false, active: 'color', pop: false, lineBox: false, fillSpoken: true, defaultHighlight: '#ffffff' },
-    // ---- ClipHeist originals ----
+    // ---- Ocean Flow originals ----
     { id: 'glitch', name: 'Glitch', font: 'Rubik Black', cssFont: 'CapRubik', size: 0.082, uppercase: true, color: '#ffffff', outline: 0.1, shadow: false, active: 'color', pop: true, activeScale: 1.18, lineBox: false, rgbSplit: true, defaultHighlight: '#2ee6d6' },
     { id: 'sticker', name: 'Sticker', font: 'Luckiest Guy', cssFont: 'CapLuckiest', size: 0.09, uppercase: true, color: '#111111', outline: 0.2, outlineColor: '#ffffff', shadow: true, active: 'color', pop: true, activeScale: 1.2, lineBox: false, tilt: 4, defaultHighlight: '#ff4d6d' },
     { id: 'hollow', name: 'Outline', font: 'Anton', cssFont: 'CapAnton', size: 0.105, uppercase: true, color: '#ffffff', outline: 0.05, outlineColor: '#ffffff', shadow: false, active: 'color', pop: true, activeScale: 1.12, lineBox: false, hollow: true, defaultHighlight: '#ffd60a' },

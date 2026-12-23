@@ -1,5 +1,5 @@
 @echo off
-rem Waits until ClipHeist is running, then opens it in its own window, like an app
+rem Waits until Ocean Flow is running, then opens it in its own window, like an app
 rem (Edge or Chrome "app" window: no tabs or address bar). Falls back to the normal browser.
 set "URL=http://localhost:4321/studio"
 for /l %%i in (1,1,120) do (

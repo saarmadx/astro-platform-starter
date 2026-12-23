@@ -279,7 +279,7 @@ export default function Home({ projects, running, onCreate, onOpen, onOpenClip, 
                     ))}
                 </div>
                 <h1 className="mt-7 !text-4xl sm:!text-[52px] sm:leading-[1.05]">{captionsOnly ? 'Add captions to your whole video' : 'Turn one long video into viral clips'}</h1>
-                <p className="mt-3 max-w-[640px] text-base text-muted sm:text-[17px]">{captionsOnly ? 'No cutting: you get the same video back with animated captions burned in, plus a captions file (.srt) and the transcript (.txt).' : 'ClipHeist watches the whole stream, finds the best moments, reframes them and adds animated captions.'}</p>
+                <p className="mt-3 max-w-[640px] text-base text-muted sm:text-[17px]">{captionsOnly ? 'No cutting: you get the same video back with animated captions burned in, plus a captions file (.srt) and the transcript (.txt).' : 'Ocean Flow watches the whole stream, finds the best moments, reframes them and adds animated captions.'}</p>
 
                 <div
                     className={`mt-8 flex w-full flex-col gap-2 rounded-[18px] border bg-surface p-2.5 transition duration-200 sm:flex-row sm:items-center ${file ? 'border-accent/50 shadow-[0_30px_80px_-40px_rgba(200,255,61,0.35)]' : 'border-line2 shadow-[0_30px_80px_-40px_rgba(200,255,61,0.18)]'}`}
@@ -584,7 +584,7 @@ export default function Home({ projects, running, onCreate, onOpen, onOpenClip, 
                                         const { added, kept } = onRestore(readBackup(await f.text()));
                                         setBackupMsg(`Added ${added} project${added === 1 ? '' : 's'}.${kept ? ` ${kept} you already have ${kept === 1 ? 'was' : 'were'} left as ${kept === 1 ? 'it is' : 'they are'}.` : ''}${added ? ' Select each video again when you open it.' : ''}`);
                                     } catch {
-                                        setBackupMsg('That file is not a ClipHeist backup.');
+                                        setBackupMsg('That file is not a Ocean Flow backup.');
                                     }
                                 }}
                             />
