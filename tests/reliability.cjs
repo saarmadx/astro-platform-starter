@@ -11,7 +11,7 @@ const red = (page) => page.evaluate(() => [...document.querySelectorAll('main [c
   const setup = async (page) => { await page.goto(U, { timeout: 60000 }); await page.waitForSelector('[data-pill="more"]', { timeout: 60000 }); await page.waitForTimeout(900); await page.click('[data-pill="more"]'); await page.click('summary:has-text("Caption settings")'); await page.click('text=OpenAI (paid, faster)'); await page.click('[data-pill="pick"]'); await page.click('button:has-text("Laugh detector")'); };
   const start = async (c, files) => { const page = await c.newPage(); await setup(page); if (files) await page.setInputFiles('main input[type=file][multiple]', files); return page; };
   const go = (page) => page.click('[data-upload-bar] button');
-  const ready = (page, k = 1) => until(async () => { const p = await all(page); return p.filter((x) => x.status === 'ready').length >= k && p; });
+  const ready = (page, k = 1) => until(async () => { const p = await all(page); return p.filter((x) => x.status === 'ready').length >= k && p; }, 60000); // two videos take about 20 s here, longer on a busy PC
   const S1 = async (name, f) => { const c = await ctx(); try { await f(c); } catch (e) { check(name, false, e.message.split('\n')[0].slice(0, 180)); } await c.close(); };
   const jobs = [
     ['batch', async (c) => { const page = await start(c, [S + '/hs.mp4', W + 'broken.mp4', S + '/ui/demo.mp4']); await go(page); const p = await ready(page, 2); check('batch: the two good videos are made', !!p && p.length === 2, p && p.map((x) => x.name).join()); const t = await red(page); check('batch: the broken one is named', /broken\.mp4/.test(t) && !/HEVC/.test(t), t.slice(0, 90)); }],
