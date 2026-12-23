@@ -28,7 +28,8 @@ function videoMinutes(f: File): Promise<number> {
     return new Promise((res) => {
         const v = document.createElement('video');
         const url = URL.createObjectURL(f);
-        const done = (m: number) => { URL.revokeObjectURL(url); v.removeAttribute('src'); res(m); };
+        // let go of the video before its link is deleted, or a late read can miss the file
+        const done = (m: number) => { v.onloadedmetadata = v.onerror = null; v.removeAttribute('src'); v.load(); URL.revokeObjectURL(url); res(m); };
         const t = setTimeout(() => done(0), 8000);
         v.preload = 'metadata';
         v.onloadedmetadata = () => { clearTimeout(t); done(Number.isFinite(v.duration) ? v.duration / 60 : 0); };
@@ -448,7 +449,7 @@ export default function Home({ projects, running, onCreate, onOpen, onOpenClip, 
                                                 <input type="checkbox" className="mt-1 accent-[var(--color-accent)]" checked={eyeScan} onChange={(e) => setEyeScan(e.target.checked)} data-eye-scan />
                                                 <span>
                                                     <b>👁 Look for eye-catching moments in the picture</b>
-                                                    <span className="block text-xs text-muted">Watches the video too, not just the sound: explosions, sudden action, and you jumping up on camera. Adds about 1–3 minutes per hour of video.</span>
+                                                    <span className="block text-xs text-muted">Watches the video too, not just the sound: explosions, sudden action, and you jumping up on camera. Adds about 1–5 minutes per hour of video.</span>
                                                 </span>
                                             </label>
                                             <label className="flex cursor-pointer items-start gap-2 rounded-xl border border-line2 bg-raised px-3 py-2.5 text-sm transition hover:border-white/25">
