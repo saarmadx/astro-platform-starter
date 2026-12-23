@@ -3,6 +3,13 @@ import netlify from '@astrojs/netlify';
 import react from '@astrojs/react';
 import tailwindcss from '@tailwindcss/vite';
 
+// the optional paid keys that add-paid-keys.bat saves (.env); without that file everything free still works
+try {
+    process.loadEnvFile('.env');
+} catch {
+    /* no keys saved */
+}
+
 // https://astro.build/config
 export default defineConfig({
     // Astro's own developer bar would pop up at the bottom of the app
@@ -20,5 +27,6 @@ export default defineConfig({
         }
     },
     integrations: [react()],
-    adapter: netlify()
+    // the website extras (edge functions, image service) are not used on your own PC, and starting them needs internet
+    adapter: netlify({ devFeatures: { edgeFunctions: false, images: false, environmentVariables: false } })
 });

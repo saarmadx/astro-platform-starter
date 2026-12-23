@@ -407,7 +407,7 @@ function PastePanel({ project, onPaste }: { project: Project; onPaste: (answer: 
         const chunks = splitForChat(t.segments, projectEvents(project));
         const perPart = Math.max(2, Math.ceil(o.maxClips / chunks.length) + 1);
         return chunks.map((c, i) => chatPrompt(c.segments, c.events, { ...opts, maxClips: chunks.length > 1 ? perPart : o.maxClips }, { index: i, count: chunks.length }));
-    }, [project.transcript, project.options]);
+    }, [project.transcript, project.options, project.chat, project.visual, project.gameScreens]);
     const [rawAnswers, setAnswers] = useState<string[]>(() => parts.map(() => ''));
     // one answer box per part, even if the number of parts changes (e.g. after redoing captions)
     const answers = parts.map((_, i) => rawAnswers[i] ?? '');

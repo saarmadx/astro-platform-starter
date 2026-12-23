@@ -121,7 +121,7 @@ function overlap(a: { start: number; end: number }, b: { start: number; end: num
 export const POST: APIRoute = async ({ request }) => {
     const denied = checkAccess(request);
     if (denied) return denied;
-    if (!process.env.ANTHROPIC_API_KEY) return json({ error: 'ANTHROPIC_API_KEY is not set on the server.' }, 500);
+    if (!process.env.ANTHROPIC_API_KEY) return json({ error: 'There is no Claude key saved (ANTHROPIC_API_KEY). “With Claude chat” and “Laugh detector” are free and don’t need one. To use the Claude API, run add-paid-keys.bat and start Ocean Flow again.' }, 500);
 
     const body = (await request.json()) as {
         segments?: Segment[];
@@ -213,6 +213,7 @@ For every clip you keep:
     } catch (err) {
         if (err instanceof Error && err.message === 'refusal') return json({ error: 'The AI declined to process this transcript.' }, 422);
         if (err instanceof Anthropic.RateLimitError) return json({ error: 'AI is busy, try again in a minute.' }, 429);
+        if (err instanceof Anthropic.APIConnectionError) return json({ error: 'Could not reach Claude. Check your internet connection and try again.' }, 502);
         if (err instanceof Anthropic.APIError) return json({ error: `AI request failed (${err.status}): ${err.message}` }, 502);
         if (err instanceof SyntaxError) return json({ error: 'AI returned an unreadable answer, please retry.' }, 502);
         throw err;

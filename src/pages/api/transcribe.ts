@@ -11,7 +11,7 @@ export const POST: APIRoute = async ({ request }) => {
     if (denied) return denied;
 
     const apiKey = process.env.OPENAI_API_KEY;
-    if (!apiKey) return json({ error: 'OPENAI_API_KEY is not set on the server.' }, 500);
+    if (!apiKey) return json({ error: 'There is no OpenAI key saved (OPENAI_API_KEY). Free captions don’t need one: pick another caption setting. To use OpenAI, run add-paid-keys.bat and start Ocean Flow again.' }, 500);
 
     const form = await request.formData();
     const file = form.get('file');
@@ -30,7 +30,8 @@ export const POST: APIRoute = async ({ request }) => {
         method: 'POST',
         headers: { authorization: `Bearer ${apiKey}` },
         body: upstream
-    });
+    }).catch(() => null);
+    if (!res) return json({ error: 'Could not reach OpenAI. Check your internet connection and try again.' }, 502);
     if (!res.ok) {
         const detail = await res.text();
         return json({ error: `Transcription failed (${res.status}): ${detail.slice(0, 300)}` }, 502);
