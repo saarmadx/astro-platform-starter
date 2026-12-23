@@ -304,7 +304,12 @@ export default function ProjectView({ project, video, progress, error, brand, on
             {compile && video && <CompilationMaker project={project} clips={clips} video={video} brand={brand} onClose={() => setCompile(false)} />}
             {reel && video && <ReelPreview project={project} clips={clips} start={reelStart} video={video} brand={brand} onClose={() => setReel(false)} onOpen={onOpenClip} />}
 
-            {(error || batchError) && <p className="rounded-lg bg-red-500/15 px-3 py-2 text-sm text-red-200">{error || batchError}</p>}
+            {(error || batchError) && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-red-500/15 px-3 py-2 text-sm text-red-200">
+                    <p>{error || batchError}</p>
+                    {error && project.status === 'error' && !progress && video && <button className="btn-ghost shrink-0 !py-1.5 text-xs" onClick={() => onRegenerate(project.options)}>Try again</button>}
+                </div>
+            )}
 
             <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
                 {shown.map((c, i) => {

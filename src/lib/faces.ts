@@ -1,6 +1,7 @@
 // Automatic reframing: finds the speaker's face through a clip and turns it into a
 // smooth crop path, so vertical clips keep the person in frame.
 import { FaceDetector, FilesetResolver } from '@mediapipe/tasks-vision';
+import { appUp } from './appServer';
 import { cropWindow } from './geometry';
 import type { Aspect } from './types';
 
@@ -9,6 +10,7 @@ let detectorPromise: Promise<FaceDetector> | null = null;
 function getDetector(): Promise<FaceDetector> {
     if (!detectorPromise) {
         detectorPromise = (async () => {
+            await appUp(); // these files come from the app
             const fileset = await FilesetResolver.forVisionTasks(`${location.origin}/mediapipe`);
             return FaceDetector.createFromOptions(fileset, {
                 baseOptions: { modelAssetPath: '/models/blaze_face_short_range.tflite', delegate: 'CPU' },
@@ -229,6 +231,7 @@ let looseDetectorPromise: Promise<FaceDetector> | null = null;
 function getLooseDetector(): Promise<FaceDetector> {
     if (!looseDetectorPromise) {
         looseDetectorPromise = (async () => {
+            await appUp(); // these files come from the app
             const fileset = await FilesetResolver.forVisionTasks(`${location.origin}/mediapipe`);
             return FaceDetector.createFromOptions(fileset, {
                 baseOptions: { modelAssetPath: '/models/blaze_face_short_range.tflite', delegate: 'CPU' },

@@ -1,5 +1,5 @@
 import { FFmpeg, FFFSType } from '@ffmpeg/ffmpeg';
-import { fetchFile, toBlobURL } from '@ffmpeg/util';
+import { appFetch, appUp } from './appServer';
 import { bleepSpans } from './censor';
 import { buildAss, captionSize, captionY, displayWords, emojiEvents, groupWords } from './captions';
 import { drawFreezeText, drawHookTitleText, drawReplayBadge, drawSticker, emojiPng, pipBox, pipMaskPngs, textOverlayPng, WATERMARK_CYCLE, WATERMARK_SECONDS, watermarkMargins, watermarkPng, zoomTarget } from './draw';
@@ -42,6 +42,26 @@ export function parallelism(): number {
     return Math.max(1, Math.min(4, cores - 1));
 }
 
+/** The engine's files, loaded once and kept, so a fresh engine halfway through a long video doesn't need them again. */
+let engineFiles: Promise<{ core: string; wasm: string; fonts: [string, Uint8Array][] }> | null = null;
+function loadEngineFiles() {
+    const get = async (url: string) => {
+        const res = await appFetch(url);
+        if (!res.ok) throw new Error(`A part of Ocean Flow is missing (${url}). Close it, open start-windows.bat again, then try once more.`);
+        return res.arrayBuffer();
+    };
+    const blobUrl = async (url: string, type: string) => URL.createObjectURL(new Blob([await get(url)], { type }));
+    engineFiles ??= (async () => ({
+        core: await blobUrl('/ffmpeg/ffmpeg-core.js', 'text/javascript'),
+        wasm: await blobUrl('/ffmpeg/ffmpeg-core.wasm', 'application/wasm'),
+        fonts: await Promise.all(FONT_FILES.map(async (f): Promise<[string, Uint8Array]> => [f, new Uint8Array(await get(`/fonts/${f}`))]))
+    }))().catch((e) => {
+        engineFiles = null;
+        throw e;
+    });
+    return engineFiles;
+}
+
 async function createEngine(index: number): Promise<FFmpeg> {
     const ff = new FFmpeg();
     ff.on('progress', ({ progress }) => {
@@ -60,13 +80,11 @@ async function createEngine(index: number): Promise<FFmpeg> {
         }
         if ((globalThis as { __clipsmithDebug?: boolean }).__clipsmithDebug) console.log(`[ffmpeg ${index}]`, message);
     });
-    const base = `${location.origin}/ffmpeg`;
-    await ff.load({
-        coreURL: await toBlobURL(`${base}/ffmpeg-core.js`, 'text/javascript'),
-        wasmURL: await toBlobURL(`${base}/ffmpeg-core.wasm`, 'application/wasm')
-    });
+    const files = await loadEngineFiles();
+    await appUp(); // the engine's worker comes from the app too
+    await ff.load({ coreURL: files.core, wasmURL: files.wasm });
     await ff.createDir('/fonts');
-    for (const f of FONT_FILES) await ff.writeFile(`/fonts/${f}`, await fetchFile(`/fonts/${f}`));
+    for (const [f, data] of files.fonts) await ff.writeFile(`/fonts/${f}`, data.slice()); // a copy: the engine takes what it is given
     return ff;
 }
 

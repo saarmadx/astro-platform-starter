@@ -1,3 +1,4 @@
+import { appFetch } from './appServer';
 import { ENERGY_STEP, loudness } from './audio';
 import { cleanWords, decode16k, NEEDS_F16, segmentsFromWords, STUCK, transcribeChunk, usingGpu } from './localAsr';
 import { extractAudioChunks, extractAudioRanges } from './video';
@@ -44,7 +45,7 @@ export async function transcribeVideo(
         onStatus(`Transcribing part ${i + 1} of ${chunks.length}`, i / chunks.length);
         const form = new FormData();
         form.append('file', new File([chunks[i].blob], `chunk_${i}.mp3`, { type: 'audio/mpeg' }));
-        const res = await fetch('/api/transcribe', { method: 'POST', body: form, headers: headers(accessCode) });
+        const res = await appFetch('/api/transcribe', { method: 'POST', body: form, headers: headers(accessCode) });
         if (!res.ok) throw new Error(await readError(res));
         const part = (await res.json()) as Transcript;
         const off = chunks[i].offset;
@@ -198,7 +199,7 @@ export async function findClips(
     options: Project['options'],
     accessCode: string
 ): Promise<Clip[]> {
-    const res = await fetch('/api/highlights', {
+    const res = await appFetch('/api/highlights', {
         method: 'POST',
         headers: { 'content-type': 'application/json', ...headers(accessCode) },
         body: JSON.stringify({ segments: transcript.segments, events, duration: transcript.segments.at(-1)?.end ?? 0, ...options })

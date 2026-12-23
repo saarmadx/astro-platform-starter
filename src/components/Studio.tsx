@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { clipRanges, findClips, recaptionRanges, transcribeVideo } from '../lib/api';
+import { CONNECTION_HELP, isConnectionError, onAppWaiting } from '../lib/appServer';
 import { projectEvents } from '../lib/audio';
 import { parseChatAnswer, pickByLaughs } from '../lib/freepick';
 import { chatSpikes, keepMessages, parseChat } from '../lib/chat';
@@ -65,6 +66,9 @@ export default function Studio() {
     videosRef.current = videos;
     const [progress, setProgress] = useState<Record<string, { label: string; ratio: number }>>({});
     const [errors, setErrors] = useState<Record<string, string>>({});
+    // work is waiting because the app itself (the black window) isn’t running
+    const [appGone, setAppGone] = useState(false);
+    useEffect(() => onAppWaiting(setAppGone), []);
     const [brand, setBrandState] = useState<Brand>(DEFAULT_BRAND);
     const [accessCode, setAccessCodeState] = useState('');
     const projectsRef = useRef<Project[]>([]);
@@ -303,7 +307,7 @@ export default function Studio() {
             if (!live()) return;
             save({ status: 'error' });
             const msg = e instanceof Error ? e.message : String(e);
-            setErrors((er) => ({ ...er, [p.id]: /FS error|ErrnoError/.test(msg) ? 'The video engine had a hiccup. Click “Continue” to try again.' : msg }));
+            setErrors((er) => ({ ...er, [p.id]: /FS error|ErrnoError/.test(msg) ? 'The video engine had a hiccup. Click “Try again”.' : isConnectionError(msg) ? CONNECTION_HELP : msg }));
         } finally {
             if (live()) setProgress((pr) => {
                 const n = { ...pr };
@@ -621,7 +625,7 @@ export default function Studio() {
             return true;
         } catch (e) {
             const msg = e instanceof Error ? e.message : String(e);
-            setErrors((er) => ({ ...er, [id]: `Redoing captions failed: ${msg}` }));
+            setErrors((er) => ({ ...er, [id]: isConnectionError(msg) ? CONNECTION_HELP.replace('“Try again”', '“Redo captions”') : `Redoing captions failed: ${msg}` }));
             return false;
         } finally {
             setProgress((pr) => {
@@ -645,6 +649,12 @@ export default function Studio() {
 
     return (
         <div className="flex min-h-screen flex-col">
+            {appGone && (
+                <div role="alert" data-app-gone className="fixed inset-x-3 bottom-4 z-[100] mx-auto max-w-2xl rounded-xl border border-amber-300/50 bg-[#2a2110] px-4 py-3 text-sm text-amber-50 shadow-2xl">
+                    <p className="font-bold">Ocean Flow’s black window isn’t running, so the work is paused.</p>
+                    <p className="mt-0.5 text-amber-100/85">Open <b>start-windows.bat</b> (or your Ocean Flow icon) again and leave the black window open. Keep this window open too: it carries on by itself.</p>
+                </div>
+            )}
             {view.name !== 'editor' && (
                 <header className="sticky top-0 z-40 border-b border-line bg-ink/85 backdrop-blur-md">
                     <div className="mx-auto flex h-16 w-full max-w-[1400px] items-center gap-2 px-4 sm:gap-6 sm:px-8">

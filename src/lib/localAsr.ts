@@ -1,4 +1,5 @@
 // Free transcription: decodes each audio chunk and runs Whisper in a web worker.
+import { appUp } from './appServer';
 import type { Segment, Word } from './types';
 
 import type { AsrQuality } from './types';
@@ -65,13 +66,14 @@ export async function decode16k(blob: Blob): Promise<Float32Array> {
 }
 
 /** Transcribe one chunk; times are offset to the chunk's place in the video. */
-export function transcribeChunk(
+export async function transcribeChunk(
     audio: Float32Array,
     offset: number,
     language: string,
     quality: AsrQuality,
     onDownload: (loaded: number, total: number) => void
 ): Promise<Word[]> {
+    if (!worker) await appUp(); // the speech engine's own code comes from the app
     const w = getWorker();
     const id = nextId++;
     const downloads: Record<string, { loaded: number; total: number }> = {};
