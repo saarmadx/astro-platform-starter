@@ -383,23 +383,32 @@ self.onmessage = async (e: MessageEvent) => {
             if (level === 'word' && mask) {
                 found = cutLoops(found.map(timed)).map((w) => w.chunk);
                 const tried: [number, number][] = [];
-                for (let listens = 0; listens < 10; ) {
+                for (let listens = 0; listens < 12; ) {
                     const hole = uncovered(mask, found.map((c) => ({ ...timed(c), start: c.timestamp[0] + off, end: (c.timestamp[1] ?? c.timestamp[0] + 0.3) + off })), off, off + len)
                         .map(([x, y]) => [x - off, y - off] as [number, number])
-                        .find(([x, y]) => !tried.some(([p, q]) => Math.min(y, q) - Math.max(x, p) > (y - x) * 0.5));
+                        .find(([x, y]) => !tried.some(([p, q]) => Math.min(y, q) - Math.max(x, p) > (y - x) * 0.5 && y - x > (q - p) * 0.75)); // (what is left of a half-filled stretch is new)
                     if (!hole) break;
                     tried.push(hole);
                     const [ha, hb] = hole;
                     const cuts: [number, number][] = hb - ha <= 9 ? [[ha, hb]] : windows(piece.subarray(Math.floor(ha * SR), Math.floor(hb * SR)), 8, 4).map(([x, y]) => [ha + x / SR, ha + y / SR]);
                     for (const [x, y] of cuts) {
-                        listens++;
-                        const from = Math.max(0, x - 0.25);
-                        const to = Math.min(len, y + 0.25);
-                        const sub = piece.slice(Math.floor(from * SR), Math.floor(to * SR));
-                        const inside = (c: Chunk) => c.timestamp[0] + from >= x - 0.3 && c.timestamp[0] + from <= y;
-                        const extra = cutLoops((await listen(sub, true)).filter(inside).map(timed)).map((w) => w.chunk);
                         const talk = mask.subarray(Math.floor((x + off) / VOICE_STEP), Math.ceil((y + off) / VOICE_STEP)).reduce((n, v) => n + v, 0) * VOICE_STEP;
-                        if (!plausible(extra) && !shortReply(extra, talk)) continue;
+                        // Over loud game sound a slightly different cut can decide whether the model gets it,
+                        // so an unsure listen is tried again with more, then less, sound around it.
+                        let extra: Chunk[] = [];
+                        let from = 0;
+                        let to = len;
+                        for (const margin of [0.25, 0.7, 0.05]) {
+                            listens++;
+                            from = Math.max(0, x - margin);
+                            to = Math.min(len, y + margin);
+                            const start = from;
+                            const inside = (c: Chunk) => c.timestamp[0] + start >= x - 0.3 && c.timestamp[0] + start <= y;
+                            extra = cutLoops((await listen(piece.slice(Math.floor(from * SR), Math.floor(to * SR)), true)).filter(inside).map(timed)).map((w) => w.chunk);
+                            if (plausible(extra) || shortReply(extra, talk)) break;
+                            extra = [];
+                        }
+                        if (!extra.length) continue;
                         const add = extra.map((c) => ({ text: c.text, timestamp: [c.timestamp[0] + from, Math.min(to, (c.timestamp[1] ?? c.timestamp[0] + 0.3) + from)] as [number, number | null] }));
                         // a word at the edge that was already found is not said twice
                         const near = (c: Chunk) => found.some((f) => plain(f.text) === plain(c.text) && Math.abs(f.timestamp[0] - c.timestamp[0]) < 0.7);

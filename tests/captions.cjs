@@ -16,13 +16,13 @@ export async function pipeline() {
         const len = audio.length / 16000; const first = n++ === 0; const close = !!opts.logits_processor;
         let banned = true;
         if (close && c.broken) throw new Error('pretend failure');
-        if (close) for (let i = 0; i < 4; i++) { const data = new Float32Array(50).fill(0); if (!c.unsure) data[3] = 12; opts.logits_processor[0]([[0n]], [{ data }]); banned = banned && data[LABEL] === -Infinity; }
+        if (close) for (let i = 0; i < 4; i++) { const data = new Float32Array(50).fill(0); if (!c.unsure && !(c.unsureAt || []).includes(n)) data[3] = 12; opts.logits_processor[0]([[0n]], [{ data }]); banned = banned && data[LABEL] === -Infinity; }
         const frames = []; asr.model._extract_token_timestamps(null, null, Math.floor(audio.length / 160));
         self.postMessage({ type: 'heard', len, first, close, banned, columns: asr.model.columns });
         let chunks = [];
         if (first) chunks = c.first;
         else if (c.close) chunks = c.close;
-        else for (let t = 0.3; t < len - 0.4; t += 0.4) chunks.push([' close' + n + Math.round(t * 10), t, t + 0.35]);
+        else for (let t = 0.3; t < ((c.halfAt || []).includes(n) ? len / 2 : len - 0.4); t += 0.4) chunks.push([' close' + n + Math.round(t * 10), t, t + 0.35]);
         return { text: chunks.map((x) => x[0]).join(''), chunks: chunks.map(([text, a, b]) => ({ text, timestamp: [a, b] })) };
     };
     asr.model = { generation_config: { suppress_tokens: [LABEL] }, _extract_token_timestamps(o, h, f) { this.columns = f; } };
@@ -77,6 +77,13 @@ const talk = (a, b, step = 0.4, name = 'word') => { const out = []; for (let t =
 
     r = await run(20, [[0, 20]], { first: [...talk(0, 6), ...talk(12, 20, 0.4, 'late')], unsure: true });
     check('guesses are not written', !r.words.some((w) => /close/.test(w.text)));
+
+    // listen 2 is the older whole-gap listen, 3 the first closer one
+    r = await run(20, [[0, 20]], { first: [...talk(0, 6), ...talk(12, 20, 0.4, 'late')], unsureAt: [2, 3] });
+    check('an unsure listen is tried again', blank(r, [[0, 20]]) < 1, `longest blank ${blank(r, [[0, 20]])} s`);
+
+    r = await run(20, [[0, 6], [8, 14], [16, 20]], { first: [...talk(0, 6), ...talk(16, 20, 0.4, 'late')], halfAt: [2, 3] });
+    check('the rest of a half-filled stretch is listened to as well', blank(r, [[8, 14]]) < 1, `longest blank ${blank(r, [[8, 14]])} s`);
 
     r = await run(20, [[0, 20]], { first: [...talk(0, 6), ...talk(12, 20, 0.4, 'late')], broken: true });
     check('a failed extra listen keeps the captions already there', !r.error && r.words.length === talk(0, 6).length + talk(12, 20).length, r.error || '');
