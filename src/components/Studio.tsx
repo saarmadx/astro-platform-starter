@@ -11,15 +11,18 @@ import { fixTranscript } from '../lib/vocab';
 import { scanGameScreens } from '../lib/gameScreens';
 import { analyseAction } from '../lib/action';
 import { cancelTranscription, cleanWords } from '../lib/localAsr';
-import { DEFAULT_BRAND, deleteProject, listProjects, loadBrand, saveBrand, saveProject } from '../lib/store';
+import { backupText, DEFAULT_BRAND, deleteProject, getProject, listProjects, loadBrand, markBackup, onOtherWindow, restoreSettings, saveBrand, saveProject, settingsDiffer, WINDOW_ID } from '../lib/store';
+import { forgetVideo, rememberVideo, reopenVideo, type Reopened } from '../lib/videoLinks';
+import { clearLeftovers, enqueueExport, leftoverExports, type SavedExport } from '../lib/exportQueue';
 import type { Aspect, Brand, Clip, Project, StyleSettings } from '../lib/types';
 import BrandKit from './BrandKit';
 import Editor from './Editor';
 import { CalendarDays, Home as HomeIcon, Palette, Scissors } from 'lucide-react';
 import Planner from './Planner';
 import Home, { type NewProjectInput } from './Home';
-import ProjectView from './ProjectView';
+import ProjectView, { saveBlob } from './ProjectView';
 import { ExportQueuePanel } from './ui';
+import { renderClip } from '../lib/video';
 
 export type View = { name: 'home' } | { name: 'brand' } | { name: 'planner' } | { name: 'project'; id: string } | { name: 'editor'; id: string; clipId: string };
 
@@ -43,8 +46,12 @@ function readMeta(url: string): Promise<{ duration: number; width: number; heigh
     return new Promise((resolve, reject) => {
         const v = document.createElement('video');
         v.preload = 'metadata';
-        v.onloadedmetadata = () => resolve({ duration: v.duration, width: v.videoWidth, height: v.videoHeight });
-        v.onerror = () => reject(new Error('This file could not be opened as a video. Try an MP4.'));
+        v.onloadedmetadata = () => {
+            // the sound opens but there is no picture: nothing could be previewed, framed or shown in thumbnails
+            if (!v.videoWidth) reject(new Error('Your browser can’t show the picture of this video. It is probably HEVC (H.265). Record in H.264 (in OBS: Settings, Output, Video Encoder), or convert it to an H.264 MP4 with the free HandBrake app.'));
+            else resolve({ duration: v.duration, width: v.videoWidth, height: v.videoHeight });
+        };
+        v.onerror = () => reject(new Error('This file could not be opened as a video. It may be damaged or unfinished. Try an MP4.'));
         v.src = url;
     });
 }
@@ -97,7 +104,51 @@ export default function Studio() {
         const next = ps.some((x) => x.id === p.id) ? ps.map((x) => (x.id === p.id ? p : x)) : [p, ...ps];
         projectsRef.current = next;
         setProjects(next);
-        saveProject(p);
+        store(p);
+    }, []);
+    /** changes that could not be written to disk: kept here and tried again */
+    const [unsaved, setUnsaved] = useState<string[]>([]);
+    const editCount = useRef<Record<string, number>>({});
+    function store(p: Project) {
+        editCount.current[p.id] = (editCount.current[p.id] ?? 0) + 1;
+        void saveProject(p).then((ok) => setUnsaved((u) => (ok ? (u.includes(p.id) ? u.filter((x) => x !== p.id) : u) : u.includes(p.id) ? u : [...u, p.id])));
+    }
+    const saveAgain = () => projectsRef.current.filter((p) => unsaved.includes(p.id)).forEach(store);
+    // closing now would lose those changes
+    useEffect(() => {
+        if (!unsaved.length) return;
+        const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+        window.addEventListener('beforeunload', warn);
+        return () => window.removeEventListener('beforeunload', warn);
+    }, [unsaved.length]);
+
+    // a second ClipHeist window: take over what it saves, so the two never undo each other's work
+    useEffect(() => {
+        const pull = async (id: string) => {
+            for (;;) {
+                const before = editCount.current[id] ?? 0;
+                const p = await getProject(id).catch(() => undefined);
+                if (!p) return;
+                // changed here while reading: read again, that save is in there by then
+                if ((editCount.current[id] ?? 0) !== before) continue;
+                const ps = projectsRef.current;
+                projectsRef.current = ps.some((x) => x.id === id) ? ps.map((x) => (x.id === id ? p : x)) : [p, ...ps];
+                setProjects(projectsRef.current);
+                return;
+            }
+        };
+        const off = onOtherWindow((type, id) => {
+            if (type === 'saved') return void pull(id);
+            runTokens.current[id] = (runTokens.current[id] ?? 0) + 1;
+            projectsRef.current = projectsRef.current.filter((p) => p.id !== id);
+            setProjects(projectsRef.current);
+        });
+        const onStorage = (e: StorageEvent) => e.key === 'clipsmith.brand' && setBrandState(loadBrand());
+        window.addEventListener('storage', onStorage);
+        return () => {
+            off();
+            window.removeEventListener('storage', onStorage);
+        };
     }, []);
     /**
      * Change part of a project, on top of its newest version. Work that runs in the background
@@ -126,7 +177,14 @@ export default function Studio() {
     /** transcribe (if needed) -> find clips -> reframe + thumbnails */
     const runPromises = useRef<Record<string, Promise<void>>>({});
     function run(project: Project, file: File, url: string, retranscribe: boolean): Promise<void> {
-        const job = runJob(project, file, url, retranscribe);
+        const job = workingElsewhere(project.id).then((busy) => {
+            if (busy) {
+                setProgress((pr) => { const n = { ...pr }; delete n[project.id]; return n; });
+                setErrors((e) => ({ ...e, [project.id]: 'Another ClipHeist window is already working on this video. Let it finish there.' }));
+                return;
+            }
+            return holdWhile(project.id, () => runJob(project, file, url, retranscribe));
+        });
         runPromises.current[project.id] = job;
         return job;
     }
@@ -368,23 +426,38 @@ export default function Studio() {
 
     // videos are processed one after another so a batch doesn't overload the PC
     const queue = useRef<Promise<void>>(Promise.resolve());
-    async function createProjects(inputs: NewProjectInput[]) {
+    /** Returns the files that could not be used; the others carry on. */
+    async function createProjects(inputs: NewProjectInput[]): Promise<{ name: string; reason: string }[]> {
         const made: { project: Project; file: File; url: string }[] = [];
-        for (const input of inputs) made.push(await makeProject(input));
-        if (made.length === 1) setView({ name: 'project', id: made[0].project.id });
+        const skipped: { name: string; reason: string }[] = [];
+        for (const input of inputs) {
+            try {
+                made.push(await makeProject(input));
+            } catch (e) {
+                skipped.push({ name: input.file.name, reason: e instanceof Error ? e.message : String(e) });
+            }
+        }
+        if (!made.length) return skipped;
+        // ask the browser not to clear the projects by itself when the disk gets full
+        void navigator.storage?.persist?.().catch(() => false);
+        if (inputs.length === 1) setView({ name: 'project', id: made[0].project.id });
         else setView({ name: 'home' });
         for (const m of made) {
             setStep(m.project.id, 'Waiting in line (starts when the video before it is done)', 0);
             queue.current = queue.current.then(() => run(projectsRef.current.find((x) => x.id === m.project.id) ?? m.project, m.file, m.url, true)).catch(() => {});
         }
+        return skipped;
     }
 
     async function makeProject(input: NewProjectInput): Promise<{ project: Project; file: File; url: string }> {
         const url = URL.createObjectURL(input.file);
-        const meta = await readMeta(url);
+        const meta = await readMeta(url).catch((e) => {
+            URL.revokeObjectURL(url);
+            throw e;
+        });
         const remembered = loadStylePrefs();
         const project: Project = {
-            id: `p${Date.now().toString(36)}`,
+            id: `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`,
             name: input.file.name.replace(/\.[^.]+$/, ''),
             fileName: input.file.name,
             fileSize: input.file.size,
@@ -415,6 +488,7 @@ export default function Studio() {
         };
         setVideos((v) => ({ ...v, [project.id]: { file: input.file, url } }));
         update(project);
+        void rememberVideo(project.id, input.file);
         return { project, file: input.file, url };
     }
 
@@ -427,6 +501,74 @@ export default function Studio() {
         }
         setErrors((e) => ({ ...e, [id]: '' }));
         setVideos((v) => ({ ...v, [id]: { file, url: URL.createObjectURL(file) } }));
+        void rememberVideo(id, file);
+    }
+
+    // open the project's video again by itself after a restart (or offer it with one click)
+    const [links, setLinks] = useState<Record<string, Reopened['state']>>({});
+    async function reconnect(id: string, ask: boolean): Promise<LoadedVideo | null> {
+        if (videosRef.current[id]) return videosRef.current[id];
+        const r = await reopenVideo(id, ask);
+        const p = projectsRef.current.find((x) => x.id === id);
+        if (!p) return null;
+        // the file was replaced by another one with a different size
+        const state = r.state === 'file' && r.file.size !== p.fileSize ? 'missing' : r.state;
+        setLinks((l) => ({ ...l, [id]: state }));
+        if (r.state !== 'file' || state !== 'file') return null;
+        if (videosRef.current[id]) return videosRef.current[id];
+        const vid = { file: r.file, url: URL.createObjectURL(r.file) };
+        videosRef.current = { ...videosRef.current, [id]: vid };
+        setVideos((v) => ({ ...v, [id]: vid }));
+        setErrors((e) => ({ ...e, [id]: '' }));
+        return vid;
+    }
+    const openId = view.name === 'project' || view.name === 'editor' ? view.id : '';
+    const known = projects.some((p) => p.id === openId);
+    useEffect(() => {
+        if (openId && known) void reconnect(openId, false);
+    }, [openId, known]);
+
+    // exports that were still waiting when ClipHeist was closed
+    const [leftovers, setLeftovers] = useState<SavedExport[]>([]);
+    const [leftoverNote, setLeftoverNote] = useState('');
+    useEffect(() => void leftoverExports().then(setLeftovers).catch(() => {}), []);
+    const todo = leftovers.filter((x) => projects.some((p) => p.id === x.projectId && p.clips.some((c) => c.id === x.clipId)));
+    async function continueExports() {
+        for (const id of [...new Set(todo.map((x) => x.projectId))]) {
+            const vid = await reconnect(id, true);
+            const p = projectsRef.current.find((x) => x.id === id);
+            if (!p?.transcript) continue;
+            if (!vid) {
+                setLeftoverNote(`Select the video for “${p.name}” first, then press Continue again.`);
+                setView({ name: 'project', id });
+                return;
+            }
+            for (const x of todo.filter((t) => t.projectId === id)) {
+                const clip = p.clips.find((c) => c.id === x.clipId)!;
+                enqueueExport({
+                    ...x,
+                    save: saveBlob,
+                    run: (onProgress) => renderClip({ file: vid.file, clip, words: p.transcript!.words, style: p.style, brand, quality: x.again.quality, fps: x.again.fps, videoWidth: p.width, videoHeight: p.height, speakers: p.speakers, music: p.music, chat: p.chat?.messages, onProgress })
+                });
+            }
+            await clearLeftovers(id);
+            setLeftovers((l) => l.filter((t) => t.projectId !== id));
+        }
+        setLeftoverNote('');
+    }
+
+    function downloadBackup() {
+        saveBlob(new Blob([backupText(projectsRef.current)], { type: 'application/json' }), `clipheist-backup-${new Date().toISOString().slice(0, 10)}.json`);
+        markBackup();
+    }
+    /** Adds the projects that aren't here yet. Projects you already have are never overwritten. */
+    function restore(b: { projects: Project[]; settings: Record<string, string> }): { added: number; kept: number } {
+        const fresh = b.projects.filter((p) => !projectsRef.current.some((x) => x.id === p.id));
+        fresh.forEach((p) => update({ ...p, status: p.status === 'transcribing' || p.status === 'clipping' ? 'error' : p.status }));
+        const replace = settingsDiffer(b.settings) && window.confirm('Also replace your brand kit, post planner and settings on this PC with the ones from the backup?\n\nOK = use the backup’s. Cancel = keep what you have now.');
+        restoreSettings(b.settings, replace);
+        setBrandState(loadBrand());
+        return { added: fresh.length, kept: b.projects.length - fresh.length };
     }
 
     /** Captioning too slow: stop it and start again with a lighter caption setting. */
@@ -486,6 +628,7 @@ export default function Studio() {
 
     async function removeProject(id: string) {
         await deleteProject(id);
+        void forgetVideo(id);
         runTokens.current[id] = (runTokens.current[id] ?? 0) + 1; // stop its background work
         projectsRef.current = projectsRef.current.filter((p) => p.id !== id);
         setProjects(projectsRef.current);
@@ -525,10 +668,25 @@ export default function Studio() {
                 </header>
             )}
 
+            {unsaved.length > 0 && (
+                <div role="alert" className="flex flex-wrap items-center gap-3 bg-red-500/20 px-4 py-2.5 text-sm text-red-50 sm:px-8" data-unsaved>
+                    <span className="grow"><b>Your last changes are not saved.</b> Your disk may be full. Free some space, then try again. Don’t close ClipHeist yet.</span>
+                    <button className="btn-ghost !py-1.5" onClick={saveAgain}>Try again</button>
+                    <button className="btn-ghost !py-1.5" onClick={downloadBackup}>Download a backup</button>
+                </div>
+            )}
+            {todo.length > 0 && view.name !== 'editor' && (
+                <div className="flex flex-wrap items-center gap-3 border-b border-line bg-surface px-4 py-2.5 text-sm sm:px-8" data-leftover-exports>
+                    <span className="grow"><b>{todo.length === 1 ? '1 export was' : `${todo.length} exports were`} not finished</b> when ClipHeist closed.{leftoverNote && <span className="text-amber-200"> {leftoverNote}</span>}</span>
+                    <button className="btn-accent !py-1.5" onClick={continueExports}>Continue</button>
+                    <button className="btn-ghost !py-1.5" onClick={() => { void clearLeftovers(); setLeftovers([]); }}>Forget them</button>
+                </div>
+            )}
+
             <div className="flex min-w-0 grow flex-col">
                 <main key={view.name === 'editor' ? 'editor' : view.name + ('id' in view ? view.id : '')} className={view.name === 'editor' ? 'w-full grow' : 'mx-auto w-full max-w-[1400px] grow px-4 py-8 sm:px-8 fade-in'}>
                     {view.name === 'home' && (
-                        <Home projects={projects} running={progress} onCreate={createProjects} onOpen={(id) => setView({ name: 'project', id })} onOpenClip={(id, clipId) => setView({ name: 'editor', id, clipId })} onRestore={(ps) => ps.forEach((p) => update({ ...p, status: p.status === 'transcribing' || p.status === 'clipping' ? 'error' : p.status }))} accessCode={accessCode} setAccessCode={setAccessCode} />
+                        <Home projects={projects} running={progress} onCreate={createProjects} onOpen={(id) => setView({ name: 'project', id })} onOpenClip={(id, clipId) => setView({ name: 'editor', id, clipId })} onRestore={restore} onBackup={downloadBackup} accessCode={accessCode} setAccessCode={setAccessCode} />
                     )}
                     {view.name === 'brand' && <BrandKit brand={brand} setBrand={setBrand} />}
                     {view.name === 'planner' && <Planner projects={projects} onOpenClip={(id, clipId) => setView({ name: 'editor', id, clipId })} />}
@@ -541,6 +699,8 @@ export default function Studio() {
                             brand={brand}
                             onOpenClip={(clipId) => setView({ name: 'editor', id: current.id, clipId })}
                             onAttach={(f) => attachVideo(current.id, f)}
+                            link={links[current.id]}
+                            onReconnect={() => reconnect(current.id, true)}
                             onRegenerate={(o) => regenerate(current.id, o)}
                             onDelete={() => removeProject(current.id)}
                             onPaste={(answer) => pasteClips(current.id, answer)}
@@ -560,6 +720,8 @@ export default function Studio() {
                             onBack={() => setView({ name: 'project', id: current.id })}
                             onSelectClip={(clipId) => setView({ name: 'editor', id: current.id, clipId })}
                             onAttach={(f) => attachVideo(current.id, f)}
+                            link={links[current.id]}
+                            onReconnect={() => reconnect(current.id, true)}
                             attachError={errors[current.id]}
                         />
                     )}
@@ -569,6 +731,17 @@ export default function Studio() {
             <ExportQueuePanel />
         </div>
     );
+}
+
+/** While this window works on a video it holds a lock, so another window doesn't start the same work. */
+const workLock = (id: string) => `clipsmith-work-${id}|`;
+async function workingElsewhere(id: string): Promise<boolean> {
+    const held = (await navigator.locks?.query().catch(() => undefined))?.held ?? [];
+    return held.some((l) => l.name?.startsWith(workLock(id)) && !l.name.endsWith(`|${WINDOW_ID}`));
+}
+function holdWhile(id: string, fn: () => Promise<void>): Promise<void> {
+    if (!navigator.locks) return fn();
+    return navigator.locks.request(workLock(id) + WINDOW_ID, { mode: 'shared' }, fn) as Promise<void>;
 }
 
 function NavButton({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {

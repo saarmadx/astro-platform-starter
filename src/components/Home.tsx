@@ -4,6 +4,8 @@ import { loadStylePrefs } from '../lib/stylePrefs';
 import { LANGUAGES } from '../lib/localAsr';
 import type { Aspect, AsrEngine, AsrQuality, ContentMode, Picker, Project } from '../lib/types';
 import { TemplateSwatch } from './ui';
+import { droppedFiles, pickVideos } from '../lib/videoLinks';
+import { lastBackup, readBackup } from '../lib/store';
 import { BUILT_IN_TEMPLATES, loadPresets, type Preset } from '../lib/presets';
 import { Captions, ChevronDown, Download, Film, Languages, Layers, LayoutTemplate, SlidersHorizontal, Smartphone, Sparkles, Target, Timer, Upload, UploadCloud, Wand2 } from 'lucide-react';
 
@@ -68,15 +70,16 @@ const ASPECTS: { id: Aspect; label: string; hint: string }[] = [
 type Props = {
     projects: Project[];
     running: Record<string, { label: string; ratio: number }>;
-    onCreate: (inputs: NewProjectInput[]) => Promise<void>;
+    onCreate: (inputs: NewProjectInput[]) => Promise<{ name: string; reason: string }[]>;
     onOpen: (id: string) => void;
     onOpenClip: (projectId: string, clipId: string) => void;
-    onRestore: (projects: Project[]) => void;
+    onRestore: (b: { projects: Project[]; settings: Record<string, string> }) => { added: number; kept: number };
+    onBackup: () => void;
     accessCode: string;
     setAccessCode: (c: string) => void;
 };
 
-export default function Home({ projects, running, onCreate, onOpen, onOpenClip, onRestore, accessCode, setAccessCode }: Props) {
+export default function Home({ projects, running, onCreate, onOpen, onOpenClip, onRestore, onBackup, accessCode, setAccessCode }: Props) {
     const [files, setFiles] = useState<File[]>([]);
     const file = files[0] ?? null;
     const [presetName, setPresetName] = useState('');
@@ -150,6 +153,7 @@ export default function Home({ projects, running, onCreate, onOpen, onOpenClip, 
     const [f16, setF16] = useState(false);
     const [chatFile, setChatFile] = useState<File | null>(null);
     const [backupMsg, setBackupMsg] = useState('');
+    const [backedUp, setBackedUp] = useState(lastBackup);
 
     // check once whether free captions can use the graphics card (much faster)
     useEffect(() => {
@@ -215,7 +219,7 @@ export default function Home({ projects, running, onCreate, onOpen, onOpenClip, 
         setBusy(true);
         try {
             const preset = captionsOnly ? undefined : allPresets.find((p) => p.name === presetName);
-            await onCreate(
+            const skipped = await onCreate(
                 files.map((f) => ({
                     file: f,
                     // a chat replay belongs to one stream, so it is only used for a single video
@@ -228,8 +232,10 @@ export default function Home({ projects, running, onCreate, onOpen, onOpenClip, 
                     options: { minSeconds: len.min, maxSeconds: len.max, maxClips, topic, mode: modes[0], modes, picker, asr, language, asrQuality, captionsOnly, speedBoost: speedBoost && asr === 'local' && !captionsOnly, faceZoom: faceZoom && !captionsOnly, gameScan: gameScan && !captionsOnly, polishBest: polishBest && asr === 'local' && !captionsOnly, vocab: vocab.trim() || undefined }
                 }))
             );
-            // a batch stays on this page: get ready for the next one
+            // a batch stays on this page: get ready for the next one (videos that didn't work stay named below)
             setBusy(false);
+            if (skipped.length && files.length === 1) return setError(skipped[0].reason);
+            setError(skipped.length ? `${skipped.length === files.length ? 'None of the videos could be used' : `The other videos are being worked on. Skipped ${skipped.length}`}: ${skipped.map((s) => `“${s.name}”. ${s.reason}`).join(' ')}` : '');
             setFiles([]);
         } catch (e) {
             setError((e as Error).message);
@@ -280,11 +286,11 @@ export default function Home({ projects, running, onCreate, onOpen, onOpenClip, 
                     onDragOver={(e) => e.preventDefault()}
                     onDrop={(e) => {
                         e.preventDefault();
-                        pick(e.dataTransfer.files);
+                        pick(droppedFiles(e.dataTransfer));
                     }}
                     data-upload-bar
                 >
-                    <label className="flex min-h-14 min-w-0 grow cursor-pointer items-center gap-3 rounded-xl px-3 py-2 text-left transition hover:bg-white/[0.03]">
+                    <label onClick={(e) => pickVideos(e, true, pick)} className="flex min-h-14 min-w-0 grow cursor-pointer items-center gap-3 rounded-xl px-3 py-2 text-left transition hover:bg-white/[0.03]">
                         <input type="file" accept="video/*,.mkv" multiple className="sr-only" onChange={(e) => pick(e.target.files)} />
                         <span className={`grid size-10 shrink-0 place-items-center rounded-xl ${file ? 'bg-accent text-ink' : 'bg-raised text-accent'}`}>{file ? <Film size={19} /> : <UploadCloud size={20} />}</span>
                         {files.length > 1 ? (
@@ -558,17 +564,12 @@ export default function Home({ projects, running, onCreate, onOpen, onOpenClip, 
                             className="btn-ghost !py-1.5"
                             disabled={!projects.length}
                             onClick={() => {
-                                // music files are left out to keep the backup small
-                                const data = JSON.stringify({ app: 'clipsmith', version: 1, projects: projects.map((p) => ({ ...p, music: undefined })) });
-                                const a = document.createElement('a');
-                                a.href = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
-                                a.download = `clipsmith-backup-${new Date().toISOString().slice(0, 10)}.json`;
-                                a.click();
-                                setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-                                setBackupMsg(`Saved a backup of ${projects.length} project${projects.length > 1 ? 's' : ''}. Keep the file somewhere safe.`);
+                                onBackup();
+                                setBackedUp(Date.now());
+                                setBackupMsg(`Saved a backup of ${projects.length} project${projects.length > 1 ? 's' : ''}, your brand kit, planner and settings (music files are not included). Keep the file somewhere safe, like a USB stick or Google Drive.`);
                             }}
                         >
-                            <Download size={14} /> Back up projects
+                            <Download size={14} /> Back up everything
                         </button>
                         <label className="btn-ghost cursor-pointer !py-1.5">
                             <Upload size={14} /> Restore backup
@@ -580,10 +581,8 @@ export default function Home({ projects, running, onCreate, onOpen, onOpenClip, 
                                     const f = e.target.files?.[0];
                                     if (!f) return;
                                     try {
-                                        const data = JSON.parse(await f.text());
-                                        if (data.app !== 'clipsmith' || !Array.isArray(data.projects)) throw new Error();
-                                        onRestore(data.projects as Project[]);
-                                        setBackupMsg(`Restored ${data.projects.length} project${data.projects.length > 1 ? 's' : ''}. Select each video again when you open it.`);
+                                        const { added, kept } = onRestore(readBackup(await f.text()));
+                                        setBackupMsg(`Added ${added} project${added === 1 ? '' : 's'}.${kept ? ` ${kept} you already have ${kept === 1 ? 'was' : 'were'} left as ${kept === 1 ? 'it is' : 'they are'}.` : ''}${added ? ' Select each video again when you open it.' : ''}`);
                                     } catch {
                                         setBackupMsg('That file is not a ClipHeist backup.');
                                     }
@@ -592,6 +591,11 @@ export default function Home({ projects, running, onCreate, onOpen, onOpenClip, 
                         </label>
                     </div>
                 </div>
+                {projects.length > 0 && !backupMsg && (!backedUp || Date.now() - backedUp > 14 * 864e5) && (
+                    <p className="mb-3 text-sm text-muted" data-backup-reminder>
+                        {backedUp ? `Last backup: ${Math.floor((Date.now() - backedUp) / 864e5)} days ago.` : 'You have no backup yet.'} Projects are only on this PC, so a PC reset would delete them.
+                    </p>
+                )}
                 {backupMsg && <p className="mb-3 text-sm text-accent">{backupMsg}</p>}
                 {projects.length === 0 ? (
                     <div className="grid place-items-center rounded-2xl border border-dashed border-line2 px-6 py-12 text-center">

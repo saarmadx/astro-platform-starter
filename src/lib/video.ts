@@ -152,7 +152,7 @@ export async function extractAudioChunks(
         progressListener = () => onProgress((i + (pool[0]?.progress ?? 0)) / count);
         const out = `/chunk_${i}.${lossless ? 'flac' : 'mp3'}`;
         const code = await ff.exec(['-ss', String(offset), '-t', String(len), '-i', input, '-vn', '-ac', '1', '-ar', '16000', ...audioCodec(lossless), '-y', out]);
-        if (code !== 0) throw new Error('Could not read the audio track. Is this a valid video file?');
+        if (code !== 0) throw await audioError(file);
         const data = await ff.readFile(out);
         await ff.deleteFile(out);
         chunks.push({ offset, blob: new Blob([data as Uint8Array], { type: lossless ? 'audio/flac' : 'audio/mpeg' }) });
@@ -171,7 +171,7 @@ export async function extractAudioRanges(file: File, ranges: { start: number; en
         onProgress(i / ranges.length);
         const path = `/range_${i}.flac`;
         const code = await ff.exec(['-ss', String(r.start), '-t', String(r.end - r.start), '-i', input, '-vn', '-ac', '1', '-ar', '16000', ...audioCodec(true), '-y', path]);
-        if (code !== 0) throw new Error('Could not read the audio track. Is this a valid video file?');
+        if (code !== 0) throw await audioError(file);
         const data = await ff.readFile(path);
         await ff.deleteFile(path);
         out.push({ offset: r.start, blob: new Blob([data as Uint8Array], { type: 'audio/flac' }) });
@@ -221,6 +221,12 @@ async function hasAudio(file: File): Promise<boolean> {
     ff.off('log', onLog);
     audioCache.set(file, found);
     return found;
+}
+
+/** Why the sound could not be read, in plain words. */
+async function audioError(file: File): Promise<Error> {
+    const sound = await hasAudio(file).catch(() => true);
+    return new Error(sound ? 'Could not read the audio track. Is this a valid video file?' : 'This video has no sound. ClipHeist finds clips and makes captions from the sound, so record it with audio on (in OBS: check that Desktop Audio and Mic are not muted).');
 }
 
 const even = (v: number) => Math.max(2, Math.floor(v / 2) * 2);

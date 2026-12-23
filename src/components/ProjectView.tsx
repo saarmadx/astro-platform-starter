@@ -13,10 +13,12 @@ import { chatSpikes, parseChat, keepMessages } from '../lib/chat';
 import { textOverlayPng, wrap } from '../lib/draw';
 import { perLine, TITLE_FONT } from '../lib/templates';
 import type { Brand, ContentMode, Picker, Project } from '../lib/types';
+import { isMoment, MOMENT_HELP } from '../lib/types';
 import { MODES, PICKERS } from './Home';
 import { MODE_LABEL, modesOf } from '../lib/modes';
 import type { LoadedVideo } from './Studio';
-import { fmt, scoreTone } from './ui';
+import { fmt, MissingVideo, scoreTone } from './ui';
+import type { Reopened } from '../lib/videoLinks';
 import { ArrowLeft, Clapperboard, Download, Pencil, Play, RefreshCw } from 'lucide-react';
 
 type Props = {
@@ -27,6 +29,9 @@ type Props = {
     brand: Brand;
     onOpenClip: (clipId: string) => void;
     onAttach: (f: File) => void;
+    /** whether this PC still knows where the video is */
+    link?: Reopened['state'];
+    onReconnect: () => void;
     onRegenerate: (options: Project['options']) => void;
     onRecaption: (scope: 'clips' | 'clips-best' | 'all') => void;
     onDelete: () => void;
@@ -54,7 +59,7 @@ function lastStep(id: string): string {
 
 export const safeName = (t: string) => t.replace(/[^\w\- ]+/g, '').trim().slice(0, 60) || 'clip';
 
-export default function ProjectView({ project, video, progress, error, brand, onOpenClip, onAttach, onRegenerate, onRecaption, onDelete, onChange, onPaste, onSwitchCaptions, onBack }: Props) {
+export default function ProjectView({ project, video, progress, error, brand, onOpenClip, onAttach, link, onReconnect, onRegenerate, onRecaption, onDelete, onChange, onPaste, onSwitchCaptions, onBack }: Props) {
     const [sort, setSort] = useState<'score' | 'time'>('score');
     // "Export all" adds every clip to the shared export queue; this shows how far that batch is
     const jobs = useExportJobs();
@@ -92,6 +97,7 @@ export default function ProjectView({ project, video, progress, error, brand, on
             projectId: project.id,
             clipId: clip.id,
             filename: `${safeName(clip.title)}.mp4`,
+            again: { quality: prefs.quality, fps: prefs.fps },
             save: saveBlob,
             run: (onProgress) =>
                 renderClip({ file: video.file, clip, words, style: project.style, brand, quality: prefs.quality, fps: prefs.fps, videoWidth: project.width, videoHeight: project.height, speakers: project.speakers, music: project.music, chat: project.chat?.messages, onProgress })
@@ -107,7 +113,7 @@ export default function ProjectView({ project, video, progress, error, brand, on
         const notes = clips
             .map((c, i) => {
                 const tags = c.hashtags.map((h) => (h.startsWith('#') ? h : `#${h}`)).join(' ');
-                return `${String(i + 1).padStart(2, '0')}. ${c.title}\nScore: ${c.score}\n\n${c.description}\n\n${tags}\n`;
+                return `${String(i + 1).padStart(2, '0')}. ${c.title}\n${isMoment(c) ? 'Moment strength' : 'Score'}: ${c.score}\n\n${c.description}\n\n${tags}\n`;
             })
             .join('\n------------------------------\n\n');
         saveBlob(new Blob([notes], { type: 'text/plain' }), `${safeName(project.name)} - titles and descriptions.txt`);
@@ -118,6 +124,7 @@ export default function ProjectView({ project, video, progress, error, brand, on
                 clipId: clip.id,
                 group: g,
                 filename: `${String(i + 1).padStart(2, '0')} ${safeName(clip.title)}.mp4`,
+                again: { quality: prefs.quality, fps: prefs.fps },
                 save: saveBlob,
                 run: (onProgress) =>
                     renderClip({ file: video.file, clip, words, style: project.style, brand, quality: prefs.quality, fps: prefs.fps, videoWidth: project.width, videoHeight: project.height, speakers: project.speakers, music: project.music, chat: project.chat?.messages, onProgress })
@@ -255,15 +262,7 @@ export default function ProjectView({ project, video, progress, error, brand, on
                 </div>
             </div>
 
-            {!video && (
-                <label className="panel flex cursor-pointer flex-wrap items-center justify-between gap-3 border-amber-300/40 p-4">
-                    <span className="text-sm">
-                        To preview and export, select the original video again: <b className="break-all">{project.fileName}</b>
-                    </span>
-                    <span className="btn-ghost">Select video</span>
-                    <input type="file" accept="video/*,.mkv" className="sr-only" onChange={(e) => e.target.files?.[0] && onAttach(e.target.files[0])} />
-                </label>
-            )}
+            {!video && <MissingVideo fileName={project.fileName} link={link} onAttach={onAttach} onReconnect={onReconnect} className="panel p-4" />}
 
             {progress && (
                 <div className="panel flex flex-col gap-3 p-5">
@@ -335,9 +334,11 @@ export default function ProjectView({ project, video, progress, error, brand, on
                                         {c.score}
                                         <small className="ml-0.5 text-[15px] font-bold tracking-normal text-white/30">/100</small>
                                     </span>
-                                    <span className="text-xs leading-tight font-semibold text-muted">
-                                        <b className="block text-[13px] text-white">Viral score</b>
-                                        {c.score >= 90 ? 'Top clip' : c.score >= 85 ? 'Strong' : c.score >= 70 ? 'Good' : 'Okay'}
+                                    <span className="text-xs leading-tight font-semibold text-muted" title={isMoment(c) ? MOMENT_HELP : undefined} data-score-kind={isMoment(c) ? 'moment' : 'claude'}>
+                                        <b className="block text-[13px] text-white">{isMoment(c) ? 'Moment strength' : 'Viral score'}</b>
+                                        {isMoment(c)
+                                            ? c.score >= 85 ? 'A lot going on' : c.score >= 60 ? 'Lively' : c.score >= 35 ? 'Some action' : 'Quiet'
+                                            : c.score >= 90 ? 'Top clip' : c.score >= 85 ? 'Strong' : c.score >= 70 ? 'Good' : 'Okay'}
                                     </span>
                                 </div>
                                 <p className="mt-3 line-clamp-2 text-base leading-snug font-extrabold tracking-[-0.01em]">{c.title}</p>
@@ -350,13 +351,15 @@ export default function ProjectView({ project, video, progress, error, brand, on
                                         {c.reason ? <><b className="font-bold text-white">Why it works:</b> {c.reason}</> : <>“{c.hook}”</>}
                                     </p>
                                 )}
-                                <div className="mt-auto grid grid-cols-4 gap-2 pt-3">
-                                    <Sub label="Hook" value={c.subscores.hook} />
-                                    <Sub label="Flow" value={c.subscores.flow} />
-                                    <Sub label={c.category === 'Funny' ? 'Funny' : 'Value'} value={c.subscores.value} />
-                                    <Sub label="Shareable" value={c.subscores.shareability} />
-                                </div>
-                                <div className="mt-3 flex flex-wrap gap-2" onClick={(e) => e.stopPropagation()}>
+                                {c.subscores && !isMoment(c) && (
+                                    <div className="mt-auto grid grid-cols-4 gap-2 pt-3">
+                                        <Sub label="Hook" value={c.subscores.hook} />
+                                        <Sub label="Flow" value={c.subscores.flow} />
+                                        <Sub label={c.category === 'Funny' ? 'Funny' : 'Value'} value={c.subscores.value} />
+                                        <Sub label="Shareable" value={c.subscores.shareability} />
+                                    </div>
+                                )}
+                                <div className={`flex ${c.subscores && !isMoment(c) ? 'mt-3' : 'mt-auto pt-3'} flex-wrap gap-2`} onClick={(e) => e.stopPropagation()}>
                                     <button className="btn-accent h-9 !rounded-[10px] !px-4 !py-0 text-[13px]" onClick={() => onOpenClip(c.id)}>
                                         <Pencil size={14} /> Edit
                                     </button>

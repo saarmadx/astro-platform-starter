@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { clearFinishedExports, exportsBusy, removeExport, retryExport, useExportJobs } from '../lib/exportQueue';
+import { pickVideos, type Reopened } from '../lib/videoLinks';
 import type { CaptionTemplate } from '../lib/templates';
 
 export function fmt(t: number) {
@@ -54,6 +55,27 @@ export function Bar({ label, value }: { label: string; value: number }) {
                 <span className="block h-full rounded-full bg-accent" style={{ width: `${Math.max(0, Math.min(100, value))}%` }} />
             </span>
             <span className="w-7 text-right tabular-nums">{value}</span>
+        </div>
+    );
+}
+
+/** Shown when a project's video isn't open: one click opens the remembered file, or choose it by hand. */
+export function MissingVideo({ fileName, link, error, onAttach, onReconnect, className = '' }: { fileName: string; link?: Reopened['state']; error?: string; onAttach: (f: File) => void; onReconnect: () => void; className?: string }) {
+    const known = link === 'ask';
+    return (
+        <div className={`flex flex-wrap items-center gap-3 border-amber-300/40 ${className}`} data-missing-video>
+            {known && (
+                <button className="btn-accent" onClick={onReconnect} data-reconnect>Open {fileName.length > 40 ? 'the video' : fileName}</button>
+            )}
+            <label className="flex min-w-0 grow cursor-pointer flex-wrap items-center justify-between gap-3" onClick={(e) => pickVideos(e, false, (f) => onAttach(f[0]))}>
+                <span className="min-w-0 text-sm">
+                    {known ? 'Click to open your video again, or select the original video yourself: ' : link === 'missing' ? 'The video was moved, renamed or changed. Please select the original video again: ' : 'To preview and export, select the original video again: '}
+                    <b className="break-all">{fileName}</b>
+                    {error && <span className="block text-red-300">{error}</span>}
+                </span>
+                <span className="btn-ghost">Select video</span>
+                <input type="file" accept="video/*,.mkv" className="sr-only" onChange={(e) => e.target.files?.[0] && onAttach(e.target.files[0])} />
+            </label>
         </div>
     );
 }

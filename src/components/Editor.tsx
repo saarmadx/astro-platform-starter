@@ -15,6 +15,7 @@ import { ensureSegs, outputDuration, removeRanges, segmentsOf, silenceCuts, skip
 import { titleIdeas } from '../lib/titles';
 import { fixPrompt, parseFixes, replacePhrase } from '../lib/fixwords';
 import type { Aspect, Brand, CaptionPosition, Clip, Layout, Project, SfxKind, StyleSettings, Word } from '../lib/types';
+import { isMoment, MOMENT_HELP } from '../lib/types';
 import { renderClip } from '../lib/video';
 import { enqueueExport, useExportJobs } from '../lib/exportQueue';
 import { exportChecks } from '../lib/exportChecks';
@@ -27,7 +28,8 @@ import { Segmented } from './Home';
 import { safeName, saveBlob } from './ProjectView';
 import type { LoadedVideo } from './Studio';
 import Timeline, { LAYOUTS, timecode, type Selection, type TimelineApi } from './Timeline';
-import { Bar, scoreTone, TemplateSwatch } from './ui';
+import { Bar, MissingVideo, scoreTone, TemplateSwatch } from './ui';
+import type { Reopened } from '../lib/videoLinks';
 
 type Props = {
     project: Project;
@@ -38,6 +40,9 @@ type Props = {
     onBack: () => void;
     onSelectClip: (id: string) => void;
     onAttach: (f: File) => void;
+    /** whether this PC still knows where the video is */
+    link?: Reopened['state'];
+    onReconnect: () => void;
     attachError?: string;
 };
 
@@ -51,7 +56,7 @@ const TABS: { id: Tab; label: string; icon: typeof Play }[] = [
     { id: 'export', label: 'Export', icon: Download }
 ];
 
-export default function Editor({ project, clipId, video, brand, onChange, onBack, onSelectClip, onAttach, attachError }: Props) {
+export default function Editor({ project, clipId, video, brand, onChange, onBack, onSelectClip, onAttach, link, onReconnect, attachError }: Props) {
     const ordered = useMemo(() => [...project.clips].sort((a, b) => b.score - a.score), [project.clips]);
     const clip = project.clips.find((c) => c.id === clipId) ?? ordered[0];
     const idx = ordered.findIndex((c) => c.id === clip?.id);
@@ -606,6 +611,7 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
             projectId: project.id,
             clipId: clip.id,
             filename: `${safeName(clip.title)}.mp4`,
+            again: { quality, fps: exportPrefs.fps },
             save: saveBlob,
             run: (onProgress) => renderClip({ ...o, onProgress })
         });
@@ -627,7 +633,7 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
                     <input className="ed-title" value={clip.title} onChange={(e) => setClip({ title: e.target.value })} aria-label="Clip title" />
                     <span className="hidden truncate px-2 text-xs font-semibold text-muted sm:block">{project.name} · clip {idx + 1} of {ordered.length}</span>
                 </div>
-                {!project.options.captionsOnly && <span className="hidden shrink-0 items-center gap-1 rounded-lg bg-accent/12 px-2 py-1 text-[13px] font-extrabold text-accent sm:inline-flex" title="Viral score"><Flame size={13} />{clip.score}</span>}
+                {!project.options.captionsOnly && <span className="hidden shrink-0 items-center gap-1 rounded-lg bg-accent/12 px-2 py-1 text-[13px] font-extrabold text-accent sm:inline-flex" title={isMoment(clip) ? MOMENT_HELP : 'Viral score, rated by Claude'}><Flame size={13} />{clip.score}</span>}
                 <div className="ml-auto flex items-center gap-1.5">
                     <button className="ed-hbtn" disabled={idx <= 0} onClick={() => onSelectClip(ordered[idx - 1].id)} title="Previous clip" aria-label="Previous clip"><ChevronLeft size={17} /></button>
                     <button className="ed-hbtn" disabled={idx >= ordered.length - 1} onClick={() => onSelectClip(ordered[idx + 1].id)} title="Next clip" aria-label="Next clip"><ChevronRight size={17} /></button>
@@ -635,16 +641,7 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
                 </div>
             </header>
 
-            {!video && (
-                <label className="mx-3 mt-3 flex cursor-pointer flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300/20 bg-amber-300/[0.06] p-3">
-                    <span className="text-sm">
-                        Select the original video to preview and export: <b className="break-all">{project.fileName}</b>
-                        {attachError && <span className="block text-red-300">{attachError}</span>}
-                    </span>
-                    <span className="btn-ghost">Select video</span>
-                    <input type="file" accept="video/*,.mkv" className="sr-only" onChange={(e) => e.target.files?.[0] && onAttach(e.target.files[0])} />
-                </label>
-            )}
+            {!video && <MissingVideo fileName={project.fileName} link={link} error={attachError} onAttach={onAttach} onReconnect={onReconnect} className="mx-3 mt-3 rounded-xl border bg-amber-300/[0.06] p-3" />}
 
             <div className="ed-main">
                 <TranscriptPanel
@@ -1149,12 +1146,16 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
 
                         {tab === 'post' && (
                             <>
-                                <div className="flex flex-col gap-1.5">
-                                    <Bar label="Hook" value={clip.subscores.hook} />
-                                    <Bar label="Flow" value={clip.subscores.flow} />
-                                    <Bar label={clip.category === 'Funny' ? 'Funny' : 'Value'} value={clip.subscores.value} />
-                                    <Bar label="Shareable" value={clip.subscores.shareability} />
-                                </div>
+                                {clip.subscores && !isMoment(clip) ? (
+                                    <div className="flex flex-col gap-1.5">
+                                        <Bar label="Hook" value={clip.subscores.hook} />
+                                        <Bar label="Flow" value={clip.subscores.flow} />
+                                        <Bar label={clip.category === 'Funny' ? 'Funny' : 'Value'} value={clip.subscores.value} />
+                                        <Bar label="Shareable" value={clip.subscores.shareability} />
+                                    </div>
+                                ) : (
+                                    isMoment(clip) && <Bar label="Moment strength" value={clip.score} />
+                                )}
                                 <p className="text-sm text-muted">{clip.reason}</p>
                                 <ImprovePanel clip={clip} words={words} setClip={editClip} />
                                 <Field label="Title ideas (click one to use it)">

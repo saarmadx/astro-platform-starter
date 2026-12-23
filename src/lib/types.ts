@@ -13,14 +13,20 @@ export type AsrQuality = 'fastest' | 'fast' | 'accurate' | 'best';
 
 export type SubScores = { hook: number; flow: number; value: number; shareability: number };
 
+/** Picked by the free laugh detector: its score says how strong the moment is, not how it will do online. */
+export const isMoment = (c: { id: string }) => c.id.startsWith('free-');
+export const MOMENT_HELP = 'How much is going on: laughing, loud voices, chat and excited words. It doesn’t predict views.';
+
 export type Clip = {
     id: string;
     title: string;
     start: number;
     end: number;
     hook: string;
+    /** picked by Claude: its 0-100 rating. Picked by the laugh detector: how much is going on (see `isMoment`) */
     score: number;
-    subscores: SubScores;
+    /** the parts of the rating, when they were really rated */
+    subscores?: SubScores;
     reason: string;
     /** what kind of moment this is, e.g. Funny, Insight, Story */
     category?: string;

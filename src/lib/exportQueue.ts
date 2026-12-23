@@ -1,6 +1,7 @@
 // One queue for every export. Renders run one at a time (the video engine can only do one
 // render well at once) and keep going while you edit other clips or switch pages.
 import { useSyncExternalStore } from 'react';
+import { WINDOW_ID } from './store';
 
 export type ExportJob = {
     id: string;
@@ -17,6 +18,8 @@ export type ExportJob = {
     /** makes the file; the result is downloaded as `filename` */
     run: (onProgress: (r: number) => void) => Promise<Blob>;
     filename: string;
+    /** settings to make this export again after ClipHeist was closed */
+    again?: { quality: 720 | 1080 | 1440; fps?: 30 | 60 };
     save: (blob: Blob, name: string) => void;
 };
 
@@ -24,8 +27,55 @@ let jobs: ExportJob[] = [];
 const listeners = new Set<() => void>();
 let running = false;
 
+// ---------- exports that were still waiting when ClipHeist was closed ----------
+
+export type SavedExport = Pick<ExportJob, 'label' | 'projectId' | 'clipId' | 'group' | 'filename'> & { again: NonNullable<ExportJob['again']> };
+const SAVED = 'clipsmith.exports.';
+const LOCK = 'clipsmith-exports-';
+let locked = false;
+let lastSaved = '';
+/** Writes down what is still to do. Each window has its own list, and holds a lock while it is open. */
+function remember() {
+    const todo = jobs.filter((j) => j.again && (j.status === 'waiting' || j.status === 'rendering')).map(({ label, projectId, clipId, group, filename, again }) => ({ label, projectId, clipId, group, filename, again }));
+    const text = todo.length ? JSON.stringify(todo) : '';
+    if (text === lastSaved) return; // progress changes don't matter
+    lastSaved = text;
+    if (!locked && text) {
+        locked = true;
+        void navigator.locks?.request(LOCK + WINDOW_ID, () => new Promise(() => {}));
+    }
+    try {
+        if (text) localStorage.setItem(SAVED + WINDOW_ID, text);
+        else localStorage.removeItem(SAVED + WINDOW_ID);
+    } catch {
+        /* storage full: the exports still run */
+    }
+}
+/** Exports left behind by windows that are closed now. */
+export async function leftoverExports(): Promise<SavedExport[]> {
+    if (!navigator.locks) return [];
+    const open = new Set((await navigator.locks.query()).held?.map((l) => l.name) ?? []);
+    const out: SavedExport[] = [];
+    for (const k of Object.keys(localStorage).filter((x) => x.startsWith(SAVED) && !open.has(LOCK + x.slice(SAVED.length)) && x !== SAVED + WINDOW_ID)) {
+        try {
+            out.push(...(JSON.parse(localStorage.getItem(k) ?? '[]') as SavedExport[]));
+        } catch {
+            /* unreadable: skip */
+        }
+    }
+    return out;
+}
+/** Forget the leftovers (all of them, or only the ones of one project). */
+export async function clearLeftovers(projectId?: string) {
+    const keep = projectId ? (await leftoverExports()).filter((x) => x.projectId !== projectId) : [];
+    const open = new Set((await navigator.locks?.query())?.held?.map((l) => l.name) ?? []);
+    for (const k of Object.keys(localStorage).filter((x) => x.startsWith(SAVED) && !open.has(LOCK + x.slice(SAVED.length)) && x !== SAVED + WINDOW_ID)) localStorage.removeItem(k);
+    if (keep.length) localStorage.setItem(`${SAVED}old`, JSON.stringify(keep));
+}
+
 function emit() {
     jobs = [...jobs];
+    remember();
     listeners.forEach((l) => l());
 }
 function patch(id: string, p: Partial<ExportJob>) {

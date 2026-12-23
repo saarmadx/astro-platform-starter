@@ -205,7 +205,6 @@ export async function findClips(
     const data = (await res.json()) as { clips: Omit<Clip, 'id'>[] };
     return data.clips.map((c, i) => ({
         ...c,
-        subscores: c.subscores ?? { hook: c.score, flow: c.score, value: c.score, shareability: c.score },
         keywords: c.keywords ?? [],
         emojis: c.emojis ?? [],
         id: `clip-${i}-${Math.round(c.start)}`

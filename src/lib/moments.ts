@@ -258,8 +258,9 @@ export function findMoments(t: Transcript, events: AudioEvent[], o: Opts, durati
         const hot = t.words.map((w, i) => ({ w, h: heat[i] })).filter((x) => x.w.start >= l - 1 && x.w.start <= r + 1 && x.h >= 1).sort((a, b) => b.h - a.h);
         const swearing = hot.some((x) => SWEAR.test(norm(x.w.text)));
         const signalsCount = [reactionHere, chatHere, voiceHere, hot.length > 0].filter(Boolean).length;
-        const rel = score[p] / top;
-        const scoreOut = Math.round(Math.max(40, Math.min(97, 46 + rel * 38 + signalsCount * 4)));
+        // how much happens here on a fixed scale, not compared with the rest of this video: a quiet
+        // video's best moment stays low, and clips from different videos can be compared
+        const scoreOut = Math.round(Math.max(5, Math.min(99, 100 * (1 - Math.exp(-(score[p] * (1 + 0.08 * signalsCount)) / 2)))));
         const why: string[] = [];
         if (events.some((x) => x.type === 'game' && x.start <= r + 2 && x.end >= l - 1)) why.push('a WASTED / BUSTED screen (the player died or got arrested)');
         if (chatHere) {
@@ -299,7 +300,6 @@ export function findMoments(t: Transcript, events: AudioEvent[], o: Opts, durati
             category,
             hook: hook.length > 90 ? `${hook.slice(0, 88)}…` : hook,
             score: scoreOut,
-            subscores: { hook: Math.max(40, scoreOut - 8), flow: Math.max(40, scoreOut - 4), value: scoreOut, shareability: Math.max(40, scoreOut - 6) },
             reason: why.length ? `${why[0][0].toUpperCase()}${why[0].slice(1)}${why.length > 1 ? `, plus ${why.slice(1).join(' and ')}` : ''}.` : 'The most lively part of this stretch.',
             description: shortTitle,
             hashtags: awkward ? ['awkward', 'cringe', 'shorts'] : gaming ? ['gaming', 'shorts', 'funny'] : category === 'Funny' ? ['funny', 'shorts', 'comedy'] : ['shorts'],

@@ -65,7 +65,7 @@ export function parseChatAnswer(text: string, duration: number): Clip[] {
         .map((c): Record<string, any> => ({ ...c, start: time(c.start)!, end: time(c.end)! }))
         .map((c, i) => {
             const score = Math.round(Math.max(0, Math.min(100, num(c.score, 60))));
-            const sub = c.subscores ?? {};
+            const sub = c.subscores;
             return {
                 id: `chat-${i}-${Math.round(c.start)}`,
                 title: String(c.title ?? `Clip ${i + 1}`),
@@ -74,7 +74,8 @@ export function parseChatAnswer(text: string, duration: number): Clip[] {
                 category: c.category ? String(c.category) : undefined,
                 hook: String(c.hook ?? ''),
                 score,
-                subscores: { hook: num(sub.hook, score), flow: num(sub.flow, score), value: num(sub.value, score), shareability: num(sub.shareability, score) },
+                // only the parts Claude really scored
+                subscores: sub && [sub.hook, sub.flow, sub.value, sub.shareability].every((v) => typeof v === 'number' && isFinite(v)) ? { hook: sub.hook, flow: sub.flow, value: sub.value, shareability: sub.shareability } : undefined,
                 reason: String(c.reason ?? ''),
                 description: String(c.description ?? ''),
                 hashtags: Array.isArray(c.hashtags) ? c.hashtags.map(String) : [],
