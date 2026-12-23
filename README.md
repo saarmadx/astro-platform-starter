@@ -65,6 +65,8 @@ On Netlify, add the same variables under **Site configuration → Environment va
 
 Caption fonts (Montserrat, Poppins, Anton, Bangers, Press Start 2P, Bungee, Bebas Neue, Rubik, Luckiest Guy, Permanent Marker) are under the SIL Open Font License or Apache 2.0.
 
+The voice detector that finds talking without captions (Silero VAD, `public/models/silero-vad`) is under the MIT License.
+
 ## Tests
 
 Start the app (`npm run dev`), then `cd tests && npm install && npx playwright install chromium` once, and `bash tests/run.sh`. The tests drive the real app in a browser: finding clips, editing, exporting, saving, backup and more. They are not part of the zip.

@@ -1,13 +1,55 @@
 // Runs the Whisper speech-recognition model inside the browser (free, on your own PC).
 // The model downloads once from Hugging Face and is then cached by the browser.
 import { pipeline, env } from '@huggingface/transformers';
+import { cutLoops } from './loops';
+import { uncovered, voiceMask, voiceTrack, VOICE_STEP } from './voice';
 
 env.allowLocalModels = false;
 
 type Chunk = { text: string; timestamp: [number, number | null] };
 type AsrFn = (audio: Float32Array, opts: Record<string, unknown>) => Promise<{ text: string; chunks?: Chunk[] }>;
 
+type Timer = (outputs: unknown, heads: unknown, frames?: number | null, precision?: number) => unknown;
+type WhisperParts = AsrFn & { model?: { _extract_token_timestamps?: Timer; generation_config?: { suppress_tokens?: number[] | null } } };
+
 let asr: AsrFn | null = null;
+/** The model's own list of things that are not speech (brackets, music notes…). */
+let labels: number[] = [];
+
+/**
+ * The speech library (3.8.1) reads word times from a table with 50 columns per second, but cuts that
+ * table to the sound's length at 100 per second. Words in a short piece could then be timed after the
+ * sound had ended, up to twice too late, and were lost. This hands it the right length.
+ */
+function fixWordTimes(fn: WhisperParts) {
+    const model = fn.model;
+    const original = model?._extract_token_timestamps;
+    if (!model || typeof original !== 'function') return;
+    model._extract_token_timestamps = function (outputs, heads, frames, precision) {
+        return original.call(this, outputs, heads, frames ? Math.ceil(frames / 2) : frames, precision);
+    };
+}
+
+/** Watches one listen: how sure the model is of its words, and (if asked) keeps it from writing sound labels. */
+function listener(noLabels: boolean) {
+    let sum = 0;
+    let n = 0;
+    const watch = (_ids: unknown, logits: { data: Float32Array }[]) => {
+        const d = logits[0].data;
+        if (noLabels) for (const t of labels) d[t] = -Infinity;
+        let top = -Infinity;
+        for (let i = 0; i < d.length; i++) if (d[i] > top) top = d[i];
+        let z = 0;
+        for (let i = 0; i < d.length; i++) z += Math.exp(d[i] - top);
+        sum -= Math.log(z);
+        n++;
+        return logits;
+    };
+    return { watch, sure: () => (n ? sum / n : -Infinity) };
+}
+/** Below this the words are a guess (the limit Whisper itself uses). */
+const SURE = -1;
+
 let loadedModel = '';
 
 const post = (msg: unknown) => (self as unknown as Worker).postMessage(msg);
@@ -45,6 +87,8 @@ async function load(model: string, precise: boolean) {
         asr = (await pipeline('automatic-speech-recognition', model, { device: 'wasm', dtype: 'q8', progress_callback })) as unknown as AsrFn;
         useGpu = false;
     }
+    fixWordTimes(asr as WhisperParts);
+    labels = (asr as WhisperParts).model?.generation_config?.suppress_tokens ?? [];
     loadedModel = model;
     post({ type: 'ready', gpu: useGpu });
 }
@@ -239,6 +283,17 @@ function plausible(words: Chunk[]): boolean {
     return uniq.size >= Math.min(3, words.length);
 }
 
+// what the model writes over noise; never trusted as a short reply, even where the detector hears a voice
+const FILLER = /^(thank you|thanks for watching|thank you for watching|please subscribe|subscribe|you|bye|bye bye|music|applause|the|a|i|and)[.!?,]*$/i;
+/** A short reply ("No!", "What?") where the voice detector is sure that someone talks. */
+function shortReply(words: Chunk[], seconds: number): boolean {
+    const text = words.map((w) => w.text.trim()).join(' ');
+    return words.length > 0 && !FILLER.test(text) && seconds <= 1 + words.length * 0.9;
+}
+
+const plain = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}']/gu, '');
+const timed = (c: Chunk) => ({ text: c.text, start: c.timestamp[0], end: c.timestamp[1] ?? c.timestamp[0] + 0.3, chunk: c });
+
 self.onmessage = async (e: MessageEvent) => {
     const { id, audio, model, language, precise, debug, win, noRecover } = e.data as { id: number; audio: Float32Array; model: string; language: string; precise: boolean; debug?: boolean; win?: [number, number]; noRecover?: boolean };
     const recover = !noRecover;
@@ -249,6 +304,8 @@ self.onmessage = async (e: MessageEvent) => {
         let level: 'word' | 'segment' = 'word';
         const chunks: Chunk[] = [];
         const parts = win ? windows(audio, win[0], win[1]) : windows(audio);
+        const track = recover ? await voiceTrack(audio) : null;
+        const mask = track && voiceMask(track);
         for (let k = 0; k < parts.length; k++) {
             const [a, b] = parts[k];
             const piece = audio.subarray(a, b);
@@ -257,13 +314,17 @@ self.onmessage = async (e: MessageEvent) => {
             post({ type: 'progress', id, done: k, total: parts.length });
             if (rmsDb(piece) < -60) continue; // silence: nothing to hear (and Whisper would invent words)
             // one listen: words of this stretch, timed, sound labels dropped (times relative to `p`)
-            const listen = async (p: Float32Array): Promise<Chunk[]> => {
+            const listen = async (p: Float32Array, closely = false): Promise<Chunk[]> => {
                 const plen = p.length / SR;
+                post({ type: 'progress', id, done: k, total: parts.length }); // still working (a slow PC can take minutes per listen)
                 let out: { chunks?: Chunk[]; text?: string };
                 if (level === 'word') {
                     try {
-                        out = await asr!(p, { ...opts, return_timestamps: 'word' });
+                        const ear = closely ? listener(true) : null;
+                        out = await asr!(p, { ...opts, return_timestamps: 'word', ...(ear ? { logits_processor: [ear.watch] } : {}) });
+                        if (ear && ear.sure() < SURE) out = { text: `(not sure) ${out.text}`, chunks: [] };
                     } catch (err) {
+                        if (closely) return []; // an extra listen that fails changes nothing
                         console.warn('word timing unavailable:', err instanceof Error ? err.message : err);
                         // some models can't time single words: phrase timings instead (words spread across each phrase)
                         level = 'segment';
@@ -271,18 +332,20 @@ self.onmessage = async (e: MessageEvent) => {
                     }
                 } else out = await asr!(p, { ...opts, return_timestamps: true });
                 if (debug) post({ type: 'debug', id, window: [off, off + plen], db: rmsDb(p), text: out.text, chunks: out.chunks?.length ?? 0 });
-                const timed = level === 'word' ? snapToSpeech(out.chunks ?? [], p) : out.chunks ?? [];
-                return timed.filter((c) => {
+                const heard = level === 'word' ? snapToSpeech(out.chunks ?? [], p) : out.chunks ?? [];
+                return heard.filter((c) => {
                     // sound labels like [BLANK_AUDIO], [wind], (music) are not speech
                     if (/^\s*[\[(*♪]|[\])*♪]\s*$/.test(c.text)) return false;
                     const st = c.timestamp[0];
                     return st != null && isFinite(st) && st <= plen + 0.5; // nothing can start after the piece ends
                 });
             };
-            const found = (await listen(piece)).map((c) => ({ text: c.text, timestamp: [c.timestamp[0], c.timestamp[1] == null ? null : Math.min(c.timestamp[1], len)] as [number, number | null] }));
+            let found = (await listen(piece)).map((c) => ({ text: c.text, timestamp: [c.timestamp[0], c.timestamp[1] == null ? null : Math.min(c.timestamp[1], len)] as [number, number | null] }));
             // With loud game music the model often stops early or skips a sentence inside a 30 s piece.
             // Stretches of 2.5 s or more with no words get a second, closer listen of their own.
             if (level === 'word' && recover) {
+                // stuck on one sentence, over and over: that isn't what was said, so hear that stretch again
+                found = cutLoops(found.map(timed), true).map((w) => w.chunk);
                 const gaps: [number, number][] = [];
                 let prev = 0;
                 for (const c of [...found, { text: '', timestamp: [len, len] as [number, number | null] }]) {
@@ -302,7 +365,7 @@ self.onmessage = async (e: MessageEvent) => {
                 for (const [ga, gb] of pieces.slice(0, 6)) {
                     const sub = piece.subarray(Math.floor(ga * SR), Math.floor(gb * SR));
                     if (sub.length < SR * 1.5 || rmsDb(sub) < -50) continue;
-                    const extra = await listen(sub);
+                    const extra = await listen(sub, true);
                     if (!plausible(extra)) continue;
                     for (const c of extra) {
                         const st = c.timestamp[0] + ga;
@@ -314,6 +377,43 @@ self.onmessage = async (e: MessageEvent) => {
                     }
                 }
                 found.sort((x, y) => x.timestamp[0] - y.timestamp[0]);
+            }
+            // Someone talks but no words are there: listen closely to just that stretch. Repeats the model
+            // got stuck on are cut first, because they'd hide the talking underneath.
+            if (level === 'word' && mask) {
+                found = cutLoops(found.map(timed)).map((w) => w.chunk);
+                const tried: [number, number][] = [];
+                for (let listens = 0; listens < 10; ) {
+                    const hole = uncovered(mask, found.map((c) => ({ ...timed(c), start: c.timestamp[0] + off, end: (c.timestamp[1] ?? c.timestamp[0] + 0.3) + off })), off, off + len)
+                        .map(([x, y]) => [x - off, y - off] as [number, number])
+                        .find(([x, y]) => !tried.some(([p, q]) => Math.min(y, q) - Math.max(x, p) > (y - x) * 0.5));
+                    if (!hole) break;
+                    tried.push(hole);
+                    const [ha, hb] = hole;
+                    const cuts: [number, number][] = hb - ha <= 9 ? [[ha, hb]] : windows(piece.subarray(Math.floor(ha * SR), Math.floor(hb * SR)), 8, 4).map(([x, y]) => [ha + x / SR, ha + y / SR]);
+                    for (const [x, y] of cuts) {
+                        listens++;
+                        const from = Math.max(0, x - 0.25);
+                        const to = Math.min(len, y + 0.25);
+                        const sub = piece.slice(Math.floor(from * SR), Math.floor(to * SR));
+                        const inside = (c: Chunk) => c.timestamp[0] + from >= x - 0.3 && c.timestamp[0] + from <= y;
+                        const extra = cutLoops((await listen(sub, true)).filter(inside).map(timed)).map((w) => w.chunk);
+                        const talk = mask.subarray(Math.floor((x + off) / VOICE_STEP), Math.ceil((y + off) / VOICE_STEP)).reduce((n, v) => n + v, 0) * VOICE_STEP;
+                        if (!plausible(extra) && !shortReply(extra, talk)) continue;
+                        const add = extra.map((c) => ({ text: c.text, timestamp: [c.timestamp[0] + from, Math.min(to, (c.timestamp[1] ?? c.timestamp[0] + 0.3) + from)] as [number, number | null] }));
+                        // a word at the edge that was already found is not said twice
+                        const near = (c: Chunk) => found.some((f) => plain(f.text) === plain(c.text) && Math.abs(f.timestamp[0] - c.timestamp[0]) < 0.7);
+                        while (add.length && near(add[0])) add.shift();
+                        while (add.length && near(add[add.length - 1])) add.pop();
+                        found.push(...add);
+                    }
+                    found.sort((x, y) => x.timestamp[0] - y.timestamp[0]);
+                    // a word stretched over the hole ends where the next one starts
+                    for (let i = 1; i < found.length; i++) {
+                        const p = found[i - 1].timestamp;
+                        if (p[1] != null && p[1] > found[i].timestamp[0]) p[1] = Math.max(p[0] + 0.05, found[i].timestamp[0]);
+                    }
+                }
             }
             for (const c of found) chunks.push({ text: c.text, timestamp: [c.timestamp[0] + off, c.timestamp[1] == null ? null : c.timestamp[1] + off] });
         }

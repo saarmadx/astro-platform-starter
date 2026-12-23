@@ -1,5 +1,6 @@
 // Free transcription: decodes each audio chunk and runs Whisper in a web worker.
 import { appUp } from './appServer';
+import { cutLoops } from './loops';
 import type { Segment, Word } from './types';
 
 import type { AsrQuality } from './types';
@@ -163,17 +164,12 @@ export function segmentsFromWords(words: Word[]): Segment[] {
     return segs;
 }
 
-const normWord = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{N}']/gu, '');
-
 /**
  * Cleans up common speech-model glitches: the model sometimes gets stuck repeating a word
  * or phrase ("okay okay okay…", "give it to me give it to me…") with near-zero timings, and
  * occasionally returns times that run backwards. Real speech rarely repeats a phrase more
  * than a few times in a row, so long repeat runs are cut down to 2.
  */
-// phrases the speech model loops when it hears music or noise but no one talking
-const STOCK_LOOP = /^(thank you|thanks for watching|thank you for watching|you|bye|please subscribe|subscribe|i'm sorry|so|oh)$/;
-
 export function cleanWords(input: Word[]): Word[] {
     // drop broken timings and sort
     let words = input
@@ -191,33 +187,7 @@ export function cleanWords(input: Word[]): Word[] {
     }
     words = joined;
 
-    // collapse repeated phrases of 1 to 8 words occurring 3+ times in a row
-    for (let n = 1; n <= 8; n++) {
-        const out: Word[] = [];
-        let i = 0;
-        while (i < words.length) {
-            const phrase = words.slice(i, i + n).map((w) => normWord(w.text)).join(' ');
-            let reps = 1;
-            if (phrase && i + n <= words.length) {
-                while (i + (reps + 1) * n <= words.length && words.slice(i + reps * n, i + (reps + 1) * n).map((w) => normWord(w.text)).join(' ') === phrase) reps++;
-            }
-            // A real chant ("NO NO NO NO", "go go go go") is kept. Only a loop that can't be real speech is
-            // cut to two copies: the model's stock filler ("Thank you." over music), words squeezed into
-            // almost no time, or the same phrase looping on and on.
-            const run = words.slice(i, i + reps * n);
-            const perWord = (run[run.length - 1]?.end - run[0]?.start) / Math.max(1, run.length);
-            // single words chanted ("no no no no") and short two-word chants ("let's go" x4) are kept
-            const glitch = reps >= 3 && (STOCK_LOOP.test(phrase) || perWord < 0.12 || reps * n >= 16 || n >= 3 || (n === 2 && reps >= 5));
-            if (glitch) {
-                out.push(...words.slice(i, i + 2 * n)); // keep two copies, like natural speech
-                i += reps * n;
-            } else {
-                out.push(words[i]);
-                i++;
-            }
-        }
-        words = out;
-    }
+    words = cutLoops(words);
 
     // a word can't start before the previous one has started
     for (let i = 1; i < words.length; i++) {
