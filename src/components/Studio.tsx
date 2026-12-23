@@ -741,7 +741,9 @@ async function workingElsewhere(id: string): Promise<boolean> {
 }
 function holdWhile(id: string, fn: () => Promise<void>): Promise<void> {
     if (!navigator.locks) return fn();
-    return navigator.locks.request(workLock(id) + WINDOW_ID, { mode: 'shared' }, fn) as Promise<void>;
+    return new Promise((resolve, reject) => {
+        void navigator.locks.request(workLock(id) + WINDOW_ID, { mode: 'shared' }, () => fn().then(resolve, reject));
+    });
 }
 
 function NavButton({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {

@@ -27,3 +27,5 @@ pnpm-debug.log*
 public/ffmpeg/
 public/mediapipe/
 clipsmith.zip
+tests/node_modules/
+dev.log

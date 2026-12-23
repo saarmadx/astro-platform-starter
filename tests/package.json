@@ -1,0 +1,1 @@
+{ "private": true, "description": "Browser tests for ClipHeist. Kept apart so the app itself does not install a test browser.", "dependencies": { "playwright": "^1.56.0" } }

@@ -83,8 +83,11 @@ TIPS
   for the clips" for the most accurate captions (about 1 GB download, once).
   Fill in "Names and words in this video" so names and game words are spelled right.
 - Exports now use several processor cores at once, so they are much faster.
-- Projects are saved in your browser. To keep editing one later, open it and
-  select the same video file again when asked.
+- Projects are saved in your browser. ClipHeist remembers where each video is and
+  opens it again by itself, or with one click. (Choose "Allow on every visit" if
+  the browser asks.) If you moved or renamed the video, select it again.
+- Resetting your PC or clearing the browser deletes your projects. On the home
+  page, click "Back up everything" now and then and keep the file somewhere safe.
 - Optional paid speed-ups (not needed): double-click add-paid-keys.bat to add
   OpenAI / Anthropic keys, then choose "OpenAI (paid, faster)" captions or
   "Claude API" clip picking.
@@ -94,6 +97,7 @@ IF SOMETHING GOES WRONG
 -----------------------
 - "Free captioning failed: Failed to fetch": you need internet the first time,
   so the speech model can download. Check your connection and try again.
+- "Your Node.js is too old": install the newest one from https://nodejs.org over it.
 - 'npm' is not recognized: Node.js isn't installed yet; install it and restart.
 - Updating: unzip the new version over the old folder or into a new one, then
   double-click start-windows.bat. It installs anything new by itself.

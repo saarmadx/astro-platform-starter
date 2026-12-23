@@ -18,6 +18,29 @@ if errorlevel 1 (
   exit /b 1
 )
 
+rem the app needs a recent Node.js: explain it instead of failing with a confusing error
+node -e "const v=process.versions.node.split('.').map(Number);process.exit(v[0]*1e6+v[1]*1e3+v[2]<22023004?1:0)"
+if errorlevel 1 (
+  echo.
+  echo  Your Node.js is too old for this version of ClipHeist. Updating is free and takes a minute:
+  echo.
+  echo    1. The Node.js download page opens now. Click the big "Windows Installer" button.
+  echo    2. Open the downloaded file and click Next until it is finished.
+  echo    3. Double-click start-windows.bat again. Your projects are not touched.
+  echo.
+  start "" https://nodejs.org/en/download
+  pause
+  exit /b 1
+)
+
+rem already running (this file was opened twice): just show the app
+curl -s --max-time 3 http://localhost:4321/studio 2>nul | findstr /c:"ClipHeist" >nul 2>nul
+if not errorlevel 1 (
+  echo  ClipHeist is already running. Opening it...
+  call "%~dp0scripts\open-app.bat"
+  exit /b 0
+)
+
 if not exist "node_modules" (
   echo  Installing, this takes a few minutes the first time...
 ) else (

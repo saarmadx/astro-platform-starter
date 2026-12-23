@@ -1,0 +1,40 @@
+const { chromium } = require('playwright'); const fs = require('fs'); const S = process.argv[2];
+const tx = JSON.parse(fs.readFileSync(S + '/ui/demo_tx.json'));
+const check = (n, ok, i = '') => console.log(`${ok ? 'PASS' : 'FAIL'}  ${n}${i !== '' ? `  (${i})` : ''}`);
+const step = async (n, f) => { try { await f(); } catch (e) { check(n, false, e.message.split('\n')[0].slice(0, 160)); } };
+const getP = (page) => page.evaluate(() => new Promise((r) => { const o = indexedDB.open('clipsmith', 1); o.onsuccess = () => { const a = o.result.transaction('projects').objectStore('projects').getAll(); a.onsuccess = () => r(a.result[0]); }; }));
+(async () => {
+  const b = await chromium.launch(); const page = await b.newPage({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+  page.setDefaultTimeout(8000);
+  const errs = []; page.on('pageerror', (e) => errs.push(e.message)); page.on('console', (m) => m.type() === 'error' && !m.text().startsWith('INFO:') && !/^WebSocket connection to 'ws:\/\/localhost:4321\/\?token=|^\[vite\] failed to connect to websocket/.test(m.text()) /* the developer connection is off on purpose */ && errs.push('console: ' + m.text().slice(0, 200)));
+  await page.route('**/api/transcribe', (r) => r.fulfill({ json: tx }));
+  await page.goto('http://localhost:4321/studio', { timeout: 60000 }); await page.waitForSelector('[data-pill="more"]', { timeout: 60000 }); await page.waitForTimeout(1500);
+  await page.addStyleTag({ content: 'astro-dev-toolbar{display:none!important}' });
+  for (const k of ['template', 'find', 'pick', 'length', 'count', 'shape', 'captions', 'language', 'more']) await step('pill ' + k, async () => { await page.click(`[data-pill="${k}"]`); await page.waitForSelector(`[data-pill-panel="${k}"]`); });
+  await page.click('summary:has-text("Caption settings")'); await page.click('text=OpenAI (paid, faster)');
+  await page.click('[data-pill="pick"]'); await page.click('button:has-text("Laugh detector")');
+  await page.setInputFiles('main input[type=file][multiple]', S + '/ui/demo.mp4'); await page.waitForSelector('text=click to change');
+  await page.click('button:has-text("Get clips in 1 click")');
+  await page.waitForSelector('main .panel.group', { timeout: 60000 });
+  for (let i = 0; i < 60; i++) { await page.waitForTimeout(500); if (!/Keep this tab open/.test(await page.locator('main').innerText())) break; }
+  await page.setInputFiles('main label:has-text("Add chat") input[type=file]', S + '/ui/demo_chat.json'); await page.waitForTimeout(600);
+  const cards = page.locator('main .panel.group'); const n = await cards.count(); check('clip cards', n === 3, n);
+  await step('filter', async () => { await page.click('main button:has-text("😂 Funny")'); check('filter keeps funny clips', (await cards.count()) === 3); await page.locator('main button', { hasText: /^All/ }).first().click(); });
+  await step('watch', async () => { await cards.nth(1).locator('button:has-text("Watch")').click(); await page.waitForSelector('text=2 / 3'); check('Watch starts at that clip', true); await page.keyboard.press('Escape'); await page.waitForTimeout(300); check('Esc closes Watch', (await page.locator('text=2 / 3').count()) === 0); });
+  await step('export one', async () => { const d = page.waitForEvent('download', { timeout: 90000 }); await cards.nth(0).locator('[data-export-one]').click(); const f = await d; await f.saveAs(S + '/one.mp4'); check('Export on a card downloads the clip', fs.statSync(S + '/one.mp4').size > 50000, f.suggestedFilename()); });
+  await step('open', async () => { await cards.nth(0).locator('button:has-text("Edit")').click(); await page.waitForSelector('.tl-seg'); await page.waitForTimeout(1000); });
+  const T = page.locator('[data-transcript]');
+  await step('word click', async () => { const w = T.locator('p span[role=button]').nth(8); await w.click(); await page.waitForTimeout(500); const on = await T.locator('p span[role=button].bg-accent').allInnerTexts(); check('click a word jumps there and lights it', on.length === 1 && on[0] === (await w.innerText()), on.join()); });
+  await step('word fix', async () => { await T.locator('p span[role=button]').nth(8).dblclick(); await page.waitForTimeout(400); const box = page.locator('.ed-root input[type=text]:focus, .ed-root textarea:focus, .ed-root input:focus').first(); const old = await box.inputValue(); await box.fill(old.replace(/\S+/, 'ZEBRA')); await page.keyboard.press('Enter'); await page.waitForTimeout(700); check('double-click fixes the word', /ZEBRA/.test(await T.innerText()) && JSON.stringify((await getP(page)).transcript.words).includes('ZEBRA'), old); });
+  await step('typing', async () => { const before = (await getP(page)).clips.map((c) => (c.segs || []).length).join(); await page.click('.ed-title'); await page.keyboard.type(' cvqw'); await page.waitForTimeout(500); check('typing in the title triggers no shortcuts', (await getP(page)).clips.map((c) => (c.segs || []).length).join() === before); });
+  await step('chat tab', async () => { await T.locator('button:has-text("Chat")').click(); check('chat tab shows messages', (await T.innerText()).split('\n').length > 5); await T.locator('button:has-text("Transcript")').click(); });
+  for (const t of ['Layout', 'Effects', 'Post', 'Thumbnail', 'Export', 'Captions']) await step('tab ' + t, async () => { await page.click(`.ed-tab:has-text("${t}")`); await page.waitForTimeout(350); const r = await page.evaluate(() => { const p = document.querySelector('.ed-panel'); return [p.scrollWidth - p.clientWidth, p.innerText.length]; }); check(`tab ${t} fits`, r[0] <= 1 && r[1] > 20, r.join()); });
+  const over = () => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  for (const [w, h] of [[1920, 1080], [1280, 720], [1100, 700], [390, 844]]) { await page.setViewportSize({ width: w, height: h }); await page.waitForTimeout(400); const f = await page.locator('.ed-frame').boundingBox(); check(`editor at ${w}`, (await over()) <= 1 && f.height > 150, `overflow ${await over()}, preview ${Math.round(f.width)}x${Math.round(f.height)}`); await page.screenshot({ path: `${S}/ui/e${w}.png` }); }
+  await page.click('[aria-label="Back to all clips"]'); await page.waitForTimeout(500); check('clip list at 390', (await over()) <= 1, await over()); await page.screenshot({ path: S + '/ui/p390.png' });
+  await page.click('text=All projects'); await page.waitForTimeout(400); check('home at 390', (await over()) <= 1, await over());
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await step('reopen', async () => { await page.locator('[data-project-card]').first().click(); await page.waitForSelector('main .panel.group'); check('project card opens', true); });
+  for (const t of ['Post planner', 'Brand kit', 'Home']) await page.click(`header button:has-text("${t}")`);
+  check('no errors', !errs.length, [...new Set(errs)].join(' | ').slice(0, 600)); await b.close();
+})().catch((e) => { console.log('CRASH', e.message.slice(0, 300)); process.exit(1); });

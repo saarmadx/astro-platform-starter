@@ -155,7 +155,7 @@ export async function extractAudioChunks(
         if (code !== 0) throw await audioError(file);
         const data = await ff.readFile(out);
         await ff.deleteFile(out);
-        chunks.push({ offset, blob: new Blob([data as Uint8Array], { type: lossless ? 'audio/flac' : 'audio/mpeg' }) });
+        chunks.push({ offset, blob: new Blob([data as Uint8Array<ArrayBuffer>], { type: lossless ? 'audio/flac' : 'audio/mpeg' }) });
     }
     progressListener = null;
     onProgress(1);
@@ -174,7 +174,7 @@ export async function extractAudioRanges(file: File, ranges: { start: number; en
         if (code !== 0) throw await audioError(file);
         const data = await ff.readFile(path);
         await ff.deleteFile(path);
-        out.push({ offset: r.start, blob: new Blob([data as Uint8Array], { type: 'audio/flac' }) });
+        out.push({ offset: r.start, blob: new Blob([data as Uint8Array<ArrayBuffer>], { type: 'audio/flac' }) });
     }
     onProgress(1);
     return out;
@@ -859,7 +859,7 @@ async function renderClipNow(o: RenderOptions): Promise<Blob> {
         if (ass !== null) await ff.writeFile('/subs.ass', new TextEncoder().encode(ass));
         const code = await ff.exec(make(input));
         if (code !== 0) throw new Error('Rendering failed. Try 720p, or turn off some effects, then try again.');
-        const data = (await ff.readFile(out)) as Uint8Array;
+        const data = (await ff.readFile(out)) as Uint8Array<ArrayBuffer>;
         await ff.deleteFile(out);
         engineAt(engine).progress = 1;
         engineAt(engine).expected = 0;
@@ -923,7 +923,7 @@ async function renderClipNow(o: RenderOptions): Promise<Blob> {
         for (const s of sfx) await ff.deleteFile(s.path).catch(() => {});
         if (musicPath) await ff.deleteFile(musicPath).catch(() => {});
         if (code !== 0) throw new Error('Could not join the video pieces. Please try again.');
-        const data = (await ff.readFile(out)) as Uint8Array;
+        const data = (await ff.readFile(out)) as Uint8Array<ArrayBuffer>;
         await ff.deleteFile(out);
         if (withAudio) await ff.deleteFile('/audio.m4a').catch(() => {});
         o.onProgress(1);
@@ -964,7 +964,7 @@ export async function joinVideos(parts: Uint8Array[]): Promise<Blob> {
     const code = await ff.exec(['-f', 'concat', '-safe', '0', '-i', '/comp.txt', '-c', 'copy', '-movflags', '+faststart', '-y', '/comp.mp4']);
     for (let i = 0; i < parts.length; i++) await ff.deleteFile(`/comp_${i}.mp4`).catch(() => {});
     if (code !== 0) throw new Error('Could not join the clips.');
-    const data = (await ff.readFile('/comp.mp4')) as Uint8Array;
+    const data = (await ff.readFile('/comp.mp4')) as Uint8Array<ArrayBuffer>;
     await ff.deleteFile('/comp.mp4');
     return new Blob([data], { type: 'video/mp4' });
 }
