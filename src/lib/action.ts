@@ -1,5 +1,6 @@
 // Follow the action: finds where things move on screen (cars, chases, explosions) through a clip,
 // so the gameplay crop can slide there. The facecam box is ignored (the streamer moving doesn't count).
+import { hasFacecam } from './layouts';
 import type { Clip, StyleSettings } from './types';
 
 function seek(v: HTMLVideoElement, t: number): Promise<boolean> {
@@ -58,7 +59,7 @@ export async function analyseAction(v: HTMLVideoElement, clip: Clip, style: Styl
     canvas.width = w;
     canvas.height = h;
     const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
-    const mask = style.layout === 'split' || style.layout === 'pip' ? style.facecam : undefined;
+    const mask = hasFacecam(style.layout) ? style.facecam : undefined;
     const step = Math.max(0.5, (clip.end - clip.start) / 80);
     const raw: { t: number; x: number; s: number }[] = [];
     let prev: Uint8ClampedArray | null = null;

@@ -1,3 +1,4 @@
+import { composition, hasPosition } from './layouts';
 import type { Aspect, Clip, StyleSettings } from './types';
 
 export function outputSize(aspect: Aspect, shortSide: number): { W: number; H: number } {
@@ -34,17 +35,20 @@ export function gameWindowWidth(style: StyleSettings, vw: number, vh: number): n
         const lower = ar / (1 - (style.splitRatio ?? 0.4));
         return Math.min(vw, vh * lower);
     }
+    const { W, H } = outputSize(style.aspect, 1080);
+    const game = composition(style, W, H, vw, vh)?.panels.find((p) => p.kind === 'game')?.box;
+    if (game) return Math.min(vw, (vh * game.w) / game.h);
     return cropWindow(vw, vh, style.aspect).cw;
 }
 
 /** Crop keyframes (absolute time -> crop position) for the current layout. */
 export function cropPath(clip: Clip, style: StyleSettings, vw: number, vh: number): { t: number; x: number }[] {
-    // follow the action: the gameplay window slides to where things move (fixed, facecam and bubble layouts)
-    if (style.followAction && clip.actionTrack?.length && (style.layout === 'manual' || style.layout === 'pip' || style.layout === 'split')) {
+    // follow the action: the gameplay window slides to where things move (every layout with cropped gameplay)
+    if (style.followAction && clip.actionTrack?.length && hasPosition(style.layout)) {
         const cw = gameWindowWidth(style, vw, vh);
         if (vw - cw >= 1) return clip.actionTrack.map((p) => ({ t: p.t, x: Math.min(1, Math.max(0, (p.x * vw - cw / 2) / (vw - cw))) }));
     }
-    if (style.layout === 'manual' || style.layout === 'pip' || style.layout === 'split') return [{ t: clip.start, x: style.cropX }];
+    if (hasPosition(style.layout)) return [{ t: clip.start, x: style.cropX }];
     if (style.layout !== 'auto' || !clip.track?.length) return [{ t: clip.start, x: 0.5 }];
     return clip.track.map((p) => ({ t: p.t, x: faceToPos(p.x, vw, vh, style.aspect) }));
 }

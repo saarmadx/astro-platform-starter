@@ -686,6 +686,8 @@ function templateHint(p: Preset): string {
     const bits: string[] = [];
     if (p.style.layout === 'split') bits.push('facecam on top');
     if (p.style.layout === 'pip') bits.push('facecam bubble');
+    if (p.style.layout === 'react') bits.push('big facecam');
+    if (p.style.layout === 'card') bits.push('facecam + whole game');
     if (p.fx.transition && p.fx.transition.kind !== 'none') bits.push(`${p.fx.transition.kind} cuts`);
     if (p.fx.replay) bits.push('replay');
     if (p.fx.silences) bits.push('no pauses');

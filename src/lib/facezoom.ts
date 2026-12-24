@@ -1,5 +1,6 @@
 // Face zoom on awkward silences: when nobody talks for a moment, slowly push in on the face,
 // aimed at the eyes (and mouth), the classic "awkward silence" zoom.
+import { hasFacecam } from './layouts';
 import { findEyes, type FacePoint } from './faces';
 import { keptSegments } from './timeline';
 import type { Clip, Energy, StyleSettings, Word, Zoom } from './types';
@@ -63,7 +64,7 @@ export async function makeFaceZooms(
     const zooms: Zoom[] = [];
     let found = 0;
     // a facecam layout: look for the eyes inside the facecam first
-    const camArea = style.layout === 'split' || style.layout === 'pip' ? style.facecam : undefined;
+    const camArea = hasFacecam(style.layout) ? style.facecam : undefined;
     for (const sp of spans) {
         let p: FacePoint | null | { x: number; y: number } = aim ?? null;
         if (!p) {

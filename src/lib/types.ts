@@ -101,7 +101,10 @@ export type Zoom = Span & { scale: number; fx?: number; fy?: number; ease?: numb
 export type Seg = { id: string; start: number; end: number; layout?: Layout; cropX?: number; /** facecam height for this part (split layout) */ splitRatio?: number };
 
 export type Aspect = '9:16' | '1:1' | '16:9';
-export type Layout = 'auto' | 'manual' | 'fit' | 'split' | 'pip';
+/** auto = follow the speaker, manual = fixed, fit = whole frame + blur, split = facecam on top, pip = facecam bubble,
+ *  below = facecam under the gameplay, card = facecam + the whole game, react = big facecam with the game in a small box,
+ *  side = facecam next to the gameplay, square = square picture + blur, closeup = whole picture + a close-up */
+export type Layout = 'auto' | 'manual' | 'fit' | 'split' | 'pip' | 'below' | 'card' | 'react' | 'side' | 'square' | 'closeup';
 export type PipSettings = { corner: 'tl' | 'tr' | 'bl' | 'br'; size: number; shape: 'circle' | 'rounded' };
 export type CaptionPosition = 'top' | 'middle' | 'bottom';
 

@@ -52,6 +52,8 @@ Keep the black window open (minimised is fine) while you use the app. Close it t
      "+5s before / +5s after" grabs more video if a clip is too tight.
    Click a part of the video (V1 row) to give it its own layout:
    Facecam + gameplay, facecam bubble (PiP), full screen, or fit + blur.
+   Newer ones: facecam below, facecam + whole game, big reaction, side by
+   side, square, and close-up. All 11 are in the Layout tab as pictures.
    Right-click a part for the same options.
 6. Editor tabs: Captions (18 styles, fix words, translate), Layout, Effects
    (hook title, zooms, transitions at cuts, sounds, replay, shake, freeze,

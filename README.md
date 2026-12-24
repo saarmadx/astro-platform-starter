@@ -10,7 +10,7 @@ Turn long videos (podcasts, interviews, talks, streams) into short vertical clip
 - **Follow the speaker**: MediaPipe face detection builds a smooth crop path so vertical clips keep the speaker in frame. Manual framing and "fit + blur" are also available.
 - **18 caption templates** with word-by-word highlighting, keyword emphasis, auto emoji and top / middle / bottom placement.
 - **Timeline editor**: video track with thumbnails and trim handles, split / delete / restore, captions track (click to edit), effects track (draggable zooms, hook title, freeze), audio waveform with bleeps, keyboard shortcuts and undo.
-- **Effects**: facecam + gameplay split layout (auto facecam detection), punch-in zooms (auto on laughs), hook title, remove silences, freeze-frame ending, progress bar, animated emoji, swear filter with bleep, speaker colours.
+- **Effects**: 11 layouts (facecam above, below, beside or as a bubble; big reaction; whole game; square; close-up; auto facecam detection), punch-in zooms (auto on laughs), hook title, remove silences, freeze-frame ending, progress bar, animated emoji, swear filter with bleep, speaker colours.
 - **Optional effects** (each with an on/off switch): sound effects (synthesised in the browser), instant replay, screen shake & flash, text stickers, background music with ducking, presets and apply-to-all-clips.
 - **More**: stream chat spikes (Twitch/YouTube chat replays), improve a clip or translate captions via a free Claude chat, compilation maker with countdown cards, project backup/restore, undo/redo.
 - **Speed**: exports render pieces in parallel on several ffmpeg.wasm engines (one per core) and join them without re-encoding.

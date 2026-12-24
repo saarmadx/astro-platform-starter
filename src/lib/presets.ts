@@ -45,6 +45,18 @@ export const BUILT_IN_TEMPLATES: Preset[] = [
         fx: { hookTitle: true, freeze: null, sfx: true, shakes: true, replay: true, zoomLaughs: true, silences: false, transition: { kind: 'flash', sound: null } }
     },
     {
+        name: '😱 Big reaction',
+        builtIn: true,
+        style: { layout: 'react', emojis: true, keywordHighlight: true },
+        fx: { hookTitle: true, freeze: null, sfx: true, shakes: true, replay: false, zoomLaughs: true, silences: true, transition: { kind: 'zoom', sound: 'whoosh' } }
+    },
+    {
+        name: '🎬 Facecam + whole game',
+        builtIn: true,
+        style: { layout: 'card', emojis: true, keywordHighlight: true },
+        fx: { hookTitle: true, freeze: null, sfx: false, shakes: false, replay: false, zoomLaughs: true, silences: true, transition: { kind: 'none', sound: null } }
+    },
+    {
         name: '😂 Clean & funny',
         builtIn: true,
         style: { emojis: true, keywordHighlight: true },

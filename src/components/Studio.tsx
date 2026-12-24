@@ -11,6 +11,7 @@ import { loadStylePrefs } from '../lib/stylePrefs';
 import { fixTranscript } from '../lib/vocab';
 import { scanPicture } from '../lib/eyecatch';
 import { analyseAction } from '../lib/action';
+import { hasFacecam, hasPosition } from '../lib/layouts';
 import { cancelTranscription, cleanWords } from '../lib/localAsr';
 import { backupText, DEFAULT_BRAND, deleteProject, getProject, listProjects, loadBrand, markBackup, onOtherWindow, restoreSettings, saveBrand, saveProject, settingsDiffer, WINDOW_ID } from '../lib/store';
 import { forgetVideo, rememberVideo, reopenVideo, type Reopened } from '../lib/videoLinks';
@@ -322,7 +323,7 @@ export default function Studio() {
         let style = project.style;
         let searched = false;
         // a layout with a facecam needs to know where the facecam is
-        if (['split', 'pip'].includes(style.layout) && !style.facecam) {
+        if (hasFacecam(style.layout) && !style.facecam) {
             setStep(project.id, 'Looking for the facecam', 0.66);
             const fc = await detectFacecam(url, project.duration).catch(() => null);
             searched = true;
@@ -398,7 +399,7 @@ export default function Studio() {
                     const res = await analyseClip(url, clip.start, clip.end, project.style.aspect, { video, track: needTrack, budgetMs: 30000 });
                     // "Follow the action" (remembered from last time): where the action is in this clip
                     const style = projectsRef.current.find((x) => x.id === id)?.style ?? project.style;
-                    const actionTrack = style.followAction && ['manual', 'split', 'pip'].includes(style.layout) ? await analyseAction(video, clip, style).catch(() => undefined) : undefined;
+                    const actionTrack = style.followAction && hasPosition(style.layout) ? await analyseAction(video, clip, style).catch(() => undefined) : undefined;
                     // only the thumbnail and the face track are written, on top of any edits made meanwhile
                     patch(id, (cur) => ({ ...cur, thumb: cur.thumb ?? res.thumb, clips: cur.clips.map((c) => (c.id === ids[i] ? { ...c, track: res.track ?? c.track, thumb: res.thumb, actionTrack: actionTrack ?? c.actionTrack } : c)) }));
                 } catch {

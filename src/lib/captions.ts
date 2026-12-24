@@ -1,3 +1,5 @@
+import { outputSize } from './geometry';
+import { captionSpot } from './layouts';
 import { censorText } from './censor';
 import { assFontScale, getTemplate, perLine, TITLE_FONT, DEFAULT_SPEAKER_COLORS, type CaptionTemplate } from './templates';
 import { keptSegments, toOutput, toOutputClamped } from './timeline';
@@ -96,7 +98,9 @@ export function displayText(t: CaptionTemplate, w: Word) {
 
 /** Vertical anchor of the caption block (fraction of output height). */
 export function captionY(style: StyleSettings) {
-    const base = style.layout === 'split' && style.position === 'middle' ? style.splitRatio ?? 0.4 : style.position === 'top' ? 0.2 : style.position === 'middle' ? 0.5 : 0.74;
+    const { W, H } = outputSize(style.aspect, 1080);
+    const spot = captionSpot(style, W, H);
+    const base = spot !== null ? spot : style.layout === 'split' && style.position === 'middle' ? style.splitRatio ?? 0.4 : style.position === 'top' ? 0.2 : style.position === 'middle' ? 0.5 : 0.74;
     return Math.min(0.92, Math.max(0.08, base + (style.captionOffset ?? 0)));
 }
 

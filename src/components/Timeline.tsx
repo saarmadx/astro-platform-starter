@@ -74,7 +74,13 @@ export const LAYOUTS: { id: Layout | 'default'; label: string; short: string }[]
     { id: 'pip', label: 'Gameplay + facecam bubble', short: 'PiP' },
     { id: 'auto', label: 'Full screen, follow speaker', short: 'Full' },
     { id: 'manual', label: 'Full screen, fixed position', short: 'Fixed' },
-    { id: 'fit', label: 'Whole frame + blur', short: 'Fit' }
+    { id: 'fit', label: 'Whole frame + blur', short: 'Fit' },
+    { id: 'below', label: 'Gameplay on top, facecam below', short: 'Cam below' },
+    { id: 'card', label: 'Facecam + whole game', short: 'Whole game' },
+    { id: 'react', label: 'Big facecam, small game', short: 'Reaction' },
+    { id: 'side', label: 'Side by side', short: 'Side by side' },
+    { id: 'square', label: 'Square + blur', short: 'Square' },
+    { id: 'closeup', label: 'Whole picture + close-up', short: 'Close-up' }
 ];
 const layoutName = (l: Layout) => LAYOUTS.find((x) => x.id === l)?.short ?? l;
 
@@ -566,7 +572,7 @@ const Timeline = forwardRef<TimelineApi, Props>(function Timeline(p, ref) {
                         <label className="flex items-center gap-2 text-xs text-white/60">
                             <Layers size={14} />
                             <span className="hidden 2xl:inline">{selSegs.length > 1 ? `${selSegs.length} parts` : 'Part'} layout</span>
-                            <select className="tl-select" value={selLayout === 'mixed' ? '' : selLayout} onChange={(e) => setLayout(selectedIds, e.target.value as Layout | 'default')} aria-label="Layout for the selected part">
+                            <select className="tl-select max-w-44" value={selLayout === 'mixed' ? '' : selLayout} onChange={(e) => setLayout(selectedIds, e.target.value as Layout | 'default')} aria-label="Layout for the selected part">
                                 {selLayout === 'mixed' && <option value="">Mixed</option>}
                                 {LAYOUTS.map((l) => (
                                     <option key={l.id} value={l.id}>{l.label}</option>
@@ -848,7 +854,7 @@ const Timeline = forwardRef<TimelineApi, Props>(function Timeline(p, ref) {
 
             {/* right-click menu */}
             {menu && (
-                <div className="tl-menu" style={{ left: Math.min(menu.x, window.innerWidth - 260), top: Math.min(menu.y, window.innerHeight - 330) }} onPointerDown={(e) => e.stopPropagation()}>
+                <div className="tl-menu" style={{ left: Math.min(menu.x, window.innerWidth - 260), top: Math.max(8, Math.min(menu.y, window.innerHeight - 500)) }} onPointerDown={(e) => e.stopPropagation()}>
                     <p className="tl-menu-title">Layout for {selectedIds.length > 1 ? `${selectedIds.length} parts` : 'this part'}</p>
                     {LAYOUTS.map((l) => (
                         <button key={l.id} onClick={() => { setLayout(selectedIds.length ? selectedIds : [menu.segId], l.id); setMenu(null); }}>

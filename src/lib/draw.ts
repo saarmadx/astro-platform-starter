@@ -1,6 +1,7 @@
 // Draws one frame of a clip (layout, zoom, captions, emoji, title, logo, progress bar) on a
 // canvas. Used by the live preview, the reel preview and the thumbnail maker; the exported
 // video is built to match it.
+import { camBox, composition, hasCamSize, hasFacecam, replayZoom, type Panel } from './layouts';
 import { captionSize, captionY, displayText, emojiEvents, groupTimes, type DWord } from './captions';
 import { aspectRatio, coverBox, cropPath, cropWindow, easedScale, posAt, zoomBox, type Box } from './geometry';
 import { getTemplate, TITLE_FONT } from './templates';
@@ -135,8 +136,8 @@ export function activeZoom(clip: Clip, t: number): Zoom | undefined {
 /** Which picture a zoom applies to: one aimed at a point inside the facecam zooms the facecam
  *  (split top / bubble); other aimed zooms zoom the main picture; plain zooms keep the old rule. */
 export function zoomTarget(z: Zoom, style: StyleSettings): 'cam' | 'main' | 'both' {
-    const hasCam = style.layout === 'split' || style.layout === 'pip';
-    if (z.fx === undefined || z.fy === undefined) return style.layout === 'split' ? 'both' : 'main';
+    const hasCam = hasFacecam(style.layout);
+    if (z.fx === undefined || z.fy === undefined) return style.layout === 'react' ? 'cam' : hasCamSize(style.layout) ? 'both' : 'main';
     const fc = style.facecam ?? { x: 0, y: 0, w: 0.3, h: 0.3 };
     const inCam = z.fx >= fc.x && z.fx <= fc.x + fc.w && z.fy >= fc.y && z.fy <= fc.y + fc.h;
     return hasCam && inCam ? 'cam' : 'main';
@@ -147,6 +148,16 @@ export function zoomTarget(z: Zoom, style: StyleSettings): 'cam' | 'main' | 'bot
 function drawRegion(ctx: CanvasRenderingContext2D, v: HTMLVideoElement, sx: number, sy: number, sw: number, sh: number, dx: number, dy: number, dw: number, dh: number, zoom: number, px?: number, py?: number) {
     const r = zoomBox(coverBox({ x: sx, y: sy, w: sw, h: sh }, dw / dh), zoom, px, py);
     ctx.drawImage(v, r.x, r.y, r.w, r.h, dx, dy, dw, dh);
+}
+
+/** The part of the source video (pixels) one picture of a layout shows at time t, before zooms. */
+function panelSource(p: Panel, clip: Clip, style: StyleSettings, t: number, vw: number, vh: number): Box {
+    if (p.kind === 'whole') return { x: 0, y: 0, w: vw, h: vh };
+    const ar = p.box.w / p.box.h;
+    if (p.kind === 'cam') return coverBox(camBox(style, vw, vh), ar);
+    const w = Math.min(vw, vh * ar);
+    const h = Math.min(vh, vw / ar);
+    return { x: (vw - w) * posAt(cropPath(clip, style, vw, vh), t), y: (vh - h) / 2, w, h };
 }
 
 export function drawVideoLayer(ctx: CanvasRenderingContext2D, video: HTMLVideoElement, t: number, clip: Clip, baseStyle: StyleSettings) {
@@ -171,10 +182,10 @@ export function drawVideoLayer(ctx: CanvasRenderingContext2D, video: HTMLVideoEl
         const cover = Math.max(W / vw, H / vh);
         const fit = Math.min(W / vw, H / vh);
         ctx.save();
-        if (aimed && zMain > 1) {
-            // zoom the whole picture around the point, like the export does
-            const lx = (W - vw * fit) / 2 + px! * fit;
-            const ly = (H - vh * fit) / 2 + py! * fit;
+        if (zMain > 1) {
+            // zoom the whole picture (around the point, if there is one), like the export does
+            const lx = aimed ? (W - vw * fit) / 2 + px! * fit : W / 2;
+            const ly = aimed ? (H - vh * fit) / 2 + py! * fit : H / 2;
             const b = zoomBox({ x: 0, y: 0, w: W, h: H }, zMain, lx, ly);
             ctx.setTransform(zMain, 0, 0, zMain, -b.x * zMain, -b.y * zMain);
         }
@@ -182,8 +193,7 @@ export function drawVideoLayer(ctx: CanvasRenderingContext2D, video: HTMLVideoEl
         ctx.filter = 'blur(24px) brightness(0.8)';
         ctx.drawImage(video, (W - vw * cover) / 2, (H - vh * cover) / 2, vw * cover, vh * cover);
         ctx.restore();
-        const f = aimed ? fit : fit * zMain;
-        ctx.drawImage(video, (W - vw * f) / 2, (H - vh * f) / 2, vw * f, vh * f);
+        ctx.drawImage(video, (W - vw * fit) / 2, (H - vh * fit) / 2, vw * fit, vh * fit);
         ctx.restore();
         return;
     }
@@ -198,6 +208,29 @@ export function drawVideoLayer(ctx: CanvasRenderingContext2D, video: HTMLVideoEl
         drawRegion(ctx, video, (vw - cw) * posAt(cropPath(clip, style, vw, vh), t), (vh - ch) / 2, cw, ch, 0, TH, W, H - TH, zMain, px, py);
         ctx.fillStyle = '#000';
         ctx.fillRect(0, TH - 2, W, 4);
+        return;
+    }
+
+    const comp = composition(style, W, H, vw, vh);
+    if (comp) {
+        if (comp.blur) {
+            const cover = Math.max(W / vw, H / vh);
+            ctx.save();
+            ctx.filter = 'blur(24px) brightness(0.8)';
+            ctx.drawImage(video, (W - vw * cover) / 2, (H - vh * cover) / 2, vw * cover, vh * cover);
+            ctx.restore();
+        }
+        for (const p of comp.panels) {
+            const b = p.box;
+            if (p.border) {
+                ctx.fillStyle = '#fff';
+                ctx.fillRect(b.x - p.border, b.y - p.border, b.w + 2 * p.border, b.h + 2 * p.border);
+            }
+            const s = panelSource(p, clip, style, t, vw, vh);
+            drawRegion(ctx, video, s.x, s.y, s.w, s.h, b.x, b.y, b.w, b.h, p.zoom === 'cam' ? zCam : p.zoom === 'main' ? zMain : 1, px, py);
+        }
+        ctx.fillStyle = '#000';
+        for (const s of comp.seams) ctx.fillRect(s.x, s.y, s.w, s.h);
         return;
     }
 
@@ -259,6 +292,14 @@ export function sourcePointAt(clip: Clip, baseStyle: StyleSettings, t: number, v
         const ch = Math.min(vh, vw / ar);
         return clamp(back(zoomBox(coverBox({ x: (vw - cw) * posAt(cropPath(clip, style, vw, vh), t), y: (vh - ch) / 2, w: cw, h: ch }, ar), zMain, px, py), 0, TH, W, H - TH));
     }
+    const comp = composition(style, W, H, vw, vh);
+    if (comp) {
+        const inside = (b: Box) => cx >= b.x && cx <= b.x + b.w && cy >= b.y && cy <= b.y + b.h;
+        // the picture on top under the point; in the blurred space: the gameplay
+        const p = [...comp.panels].reverse().find((q) => inside(q.box)) ?? comp.panels.find((q) => q.zoom === 'main') ?? comp.panels[0];
+        const z = p.zoom === 'cam' ? zCam : p.zoom === 'main' ? zMain : 1;
+        return clamp(back(zoomBox(coverBox(panelSource(p, clip, style, t, vw, vh), p.box.w / p.box.h), z, px, py), p.box.x, p.box.y, p.box.w, p.box.h));
+    }
     if (style.layout === 'pip') {
         const b = pipBox(style, W, H);
         if (cx >= b.x && cx <= b.x + b.s && cy >= b.y && cy <= b.y + b.s) return clamp(back(zoomBox(coverBox({ x: fc.x * vw, y: fc.y * vh, w: fc.w * vw, h: fc.h * vh }, 1), zCam, px, py), b.x, b.y, b.s, b.s));
@@ -298,7 +339,8 @@ export function drawScene(ctx: CanvasRenderingContext2D, video: HTMLVideoElement
         // replay: slowed down (by the player) and zoomed in
         ctx.save();
         ctx.translate(W / 2, H / 2);
-        ctx.scale(1.18, 1.18);
+        const rz = replayZoom(s.style.layout);
+        ctx.scale(rz, rz);
         ctx.translate(-W / 2, -H / 2);
         drawVideoLayer(ctx, video, t, { ...s.clip, zooms: [] }, s.style);
         ctx.restore();

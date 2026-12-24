@@ -27,6 +27,7 @@ import { applyFx, currentFx, loadPresets, savePresets, type Preset } from '../li
 import { Segmented } from './Home';
 import { safeName, saveBlob } from './ProjectView';
 import type { LoadedVideo } from './Studio';
+import { composition, hasCamSize, hasFacecam, hasPosition } from '../lib/layouts';
 import Timeline, { LAYOUTS, timecode, type Selection, type TimelineApi } from './Timeline';
 import { Bar, MissingVideo, scoreTone, TemplateSwatch } from './ui';
 import type { Reopened } from '../lib/videoLinks';
@@ -589,12 +590,16 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
         }
     }
 
+    /** is a layout like this used by the clip, or by one of its parts? */
+    const usesLayout = (test: (l: Layout) => boolean) => !!clip && (test(style.layout) || segmentsOf(clip).some((sg) => sg.layout && test(sg.layout)));
+
     async function findFacecam() {
         if (!video) return;
         setBusy('Looking for the facecam…');
         try {
             const r = await detectFacecam(video.url, project.duration);
-            if (r) setStyle({ facecam: r, layout: 'split' });
+            // keep the layout when it already shows the facecam
+            if (r) setStyle(usesLayout(hasFacecam) ? { facecam: r } : { facecam: r, layout: 'split' });
             setBusy(r ? 'Facecam found.' : 'No facecam found. Drag the box over it yourself.');
         } catch {
             setBusy('Could not search the video.');
@@ -809,26 +814,23 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
                                         <div className="ed-card">
                                             <p className="text-sm font-semibold">Set every part at once</p>
                                             <p className="text-xs text-white/50">This clip is cut into {segmentsOf(clip).length} parts. To change only one, click it on the V1 track instead.</p>
-                                            <Segmented
+                                            <LayoutPicker
                                                 value={(() => {
                                                     // show the layout every part has (none lit when they differ)
                                                     const ls = segmentsOf(clip).map((sg) => sg.layout ?? style.layout);
                                                     return ls.every((l) => l === ls[0]) ? ls[0] : '';
                                                 })()}
-                                                onChange={(v) => editClip(withSegs(clip, segmentsOf(clip).map((sg) => ({ ...sg, layout: v as Layout }))))}
-                                                items={[{ id: 'auto', label: 'Follow' }, { id: 'split', label: 'Facecam' }, { id: 'pip', label: 'PiP' }, { id: 'manual', label: 'Fixed' }, { id: 'fit', label: 'Fit' }]}
+                                                onChange={(v) => editClip(withSegs(clip, segmentsOf(clip).map((sg) => ({ ...sg, layout: v }))))}
                                             />
                                         </div>
                                     )
                                 ) : (
                                     <Field label="Layout">
-                                        <Segmented
-                                            value={style.layout}
-                                            onChange={(v) => setStyle({ layout: v as Layout })}
-                                            items={[{ id: 'auto', label: 'Follow' }, { id: 'split', label: 'Facecam' }, { id: 'pip', label: 'PiP' }, { id: 'manual', label: 'Fixed' }, { id: 'fit', label: 'Fit' }]}
-                                        />
+                                        <LayoutPicker value={style.layout} onChange={(v) => setStyle({ layout: v })} />
                                     </Field>
                                 )}
+                                {!style.facecam && usesLayout(hasFacecam) && <p className="text-xs text-amber-200">Show the app where your facecam is: press “Find the facecam automatically”, or drag the box below over your face.</p>}
+                                {usesLayout((l) => l === 'side') && style.aspect === '9:16' && <p className="text-xs text-muted">Tip: side by side looks best in 16:9 or 1:1. In 9:16 both pictures get very narrow.</p>}
                                 {style.layout === 'auto' && (
                                     <div className="flex flex-col gap-2 text-sm">
                                         <p className="text-muted">{clip.track ? 'The frame follows the main speaker’s face.' : 'No face was found in this clip yet, so it stays centred.'}</p>
@@ -836,26 +838,28 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
                                     </div>
                                 )}
                                 {(style.layout === 'pip' || segmentsOf(clip).some((sg) => sg.layout === 'pip')) && <PipSettingsPanel style={style} setStyle={setStyle} />}
-                                {(['split', 'pip'] as Layout[]).some((l) => style.layout === l || segmentsOf(clip).some((sg) => sg.layout === l)) && (
+                                {usesLayout(hasFacecam) && (
                                     <>
                                         <p className="text-sm font-semibold">Facecam box</p>
                                         <FacecamPicker video={videoRef.current} facecam={style.facecam ?? { x: 0, y: 0, w: 0.3, h: 0.3 }} onChange={(r) => setStyle({ facecam: r })} />
                                         <button className="btn-ghost" disabled={!video} onClick={findFacecam}>Find the facecam automatically</button>
-                                        <Field label={`Facecam height: ${Math.round((style.splitRatio ?? 0.4) * 100)}%`}>
+                                        {usesLayout(hasCamSize) && <Field label={`Facecam ${usesLayout((l) => l === 'side') ? 'size' : 'height'}: ${Math.round((style.splitRatio ?? 0.4) * 100)}%`}>
                                             <input type="range" min={0.25} max={0.55} step={0.01} value={style.splitRatio ?? 0.4} onChange={(e) => setStyle({ splitRatio: +e.target.value })} className="w-full accent-[var(--color-accent)]" />
-                                        </Field>
+                                        </Field>}
                                         {segmentsOf(clip).some((sg) => sg.splitRatio !== undefined) && (
                                             <div className="flex items-center justify-between gap-2 rounded-lg bg-white/[0.04] px-3 py-2 text-xs text-muted">
                                                 <span>{segmentsOf(clip).filter((sg) => sg.splitRatio !== undefined).length} part(s) have their own facecam height, so this slider doesn’t change them.</span>
                                                 <button className="tl-btn shrink-0" onClick={() => editClip(withSegs(clip, segmentsOf(clip).map((sg) => ({ ...sg, splitRatio: undefined }))))}>Use this height for all</button>
                                             </div>
                                         )}
-                                        <Field label="Gameplay position">
-                                            <input type="range" min={0} max={1} step={0.01} value={style.cropX} onChange={(e) => setStyle({ cropX: +e.target.value })} className="w-full accent-[var(--color-accent)]" />
-                                        </Field>
                                     </>
                                 )}
-                                {(['manual', 'split', 'pip'] as Layout[]).some((l) => style.layout === l || segmentsOf(clip).some((sg) => sg.layout === l)) && (
+                                {usesLayout((l) => hasPosition(l) && l !== 'manual') && (
+                                    <Field label="Gameplay position">
+                                        <input type="range" min={0} max={1} step={0.01} value={style.cropX} onChange={(e) => setStyle({ cropX: +e.target.value })} className="w-full accent-[var(--color-accent)]" />
+                                    </Field>
+                                )}
+                                {usesLayout(hasPosition) && (
                                     <div className="flex flex-col gap-2 rounded-xl bg-white/[0.04] p-3" data-follow-action>
                                         <Toggle
                                             label="🎯 Follow the action"
@@ -1880,7 +1884,7 @@ function PartInspector({ clip, style, selection, editClip, setClip }: { clip: Cl
                     </button>
                 ))}
             </div>
-            {(effective === 'split' || effective === 'manual' || effective === 'pip') && (
+            {effective && hasPosition(effective) && (
                 <Field label={effective === 'manual' ? 'Position for this part' : 'Gameplay position for this part'}>
                     <input
                         type="range"
@@ -1894,8 +1898,8 @@ function PartInspector({ clip, style, selection, editClip, setClip }: { clip: Cl
                     />
                 </Field>
             )}
-            {effective === 'split' && (
-                <Field label={`Facecam height for this part: ${Math.round((first.splitRatio ?? style.splitRatio ?? 0.4) * 100)}%${first.splitRatio === undefined ? ' (same as the clip)' : ''}`}>
+            {effective && hasCamSize(effective) && (
+                <Field label={`Facecam ${effective === 'side' ? 'width' : 'height'} for this part: ${Math.round((first.splitRatio ?? style.splitRatio ?? 0.4) * 100)}%${first.splitRatio === undefined ? ' (same as the clip)' : ''}`}>
                     <input
                         type="range"
                         min={0.25}
@@ -1913,13 +1917,50 @@ function PartInspector({ clip, style, selection, editClip, setClip }: { clip: Cl
                     )}
                 </Field>
             )}
-            {(effective === 'split' || effective === 'pip') && !style.facecam && <p className="text-xs text-amber-200">Set the facecam box below so this part knows where your face is.</p>}
+            {effective && hasFacecam(effective) && !style.facecam && <p className="text-xs text-amber-200">Set the facecam box below so this part knows where your face is.</p>}
             <p className="text-xs text-white/45">Tip: shift-click parts to select several. Right-click a part for the same options.</p>
         </div>
     );
 }
 
+/** All layouts as small pictures. */
+const LAYOUT_CHOICES: { id: Layout; label: string }[] = [
+    { id: 'auto', label: 'Follow' },
+    { id: 'split', label: 'Facecam' },
+    { id: 'pip', label: 'PiP' },
+    { id: 'manual', label: 'Fixed' },
+    { id: 'fit', label: 'Fit' },
+    { id: 'below', label: 'Cam below' },
+    { id: 'card', label: 'Whole game' },
+    { id: 'react', label: 'Reaction' },
+    { id: 'side', label: 'Side by side' },
+    { id: 'square', label: 'Square' },
+    { id: 'closeup', label: 'Close-up' }
+];
+function LayoutPicker({ value, onChange }: { value: string; onChange: (l: Layout) => void }) {
+    return (
+        <div className="ed-layouts" role="group" aria-label="Layout">
+            {LAYOUT_CHOICES.map((l) => (
+                <button key={l.id} type="button" data-layout={l.id} aria-pressed={value === l.id} title={LAYOUTS.find((x) => x.id === l.id)?.label} className={`ed-layout ${value === l.id ? 'ed-choice-on' : ''}`} onClick={() => onChange(l.id)}>
+                    <LayoutGlyph id={l.id} />
+                    {l.label}
+                </button>
+            ))}
+        </div>
+    );
+}
+
 function LayoutGlyph({ id }: { id: Layout | 'default' }) {
+    // layouts made of several pictures: the icon is drawn from the same boxes as the video
+    const comp = id === 'default' ? null : composition({ layout: id }, 1080, 1920, 1920, 1080);
+    if (comp)
+        return (
+            <span className="ed-glyph ed-glyph-stack" aria-hidden>
+                {comp.panels.map((p, i) => (
+                    <i key={i} className={p.kind === 'cam' ? 'bg-[#4b94c4]' : p.kind === 'whole' ? 'bg-[#a9afba]' : 'bg-[#6b717c]'} style={{ left: `${p.box.x / 10.8}%`, top: `${p.box.y / 19.2}%`, width: `${p.box.w / 10.8}%`, height: `${p.box.h / 19.2}%`, outline: p.border ? '1px solid #fff' : undefined }} />
+                ))}
+            </span>
+        );
     return (
         <span className="ed-glyph" aria-hidden>
             {id === 'pip' ? (

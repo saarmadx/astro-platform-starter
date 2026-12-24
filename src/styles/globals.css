@@ -132,6 +132,12 @@
     .ed-choice-on { @apply border-accent/70 bg-accent/10 text-white; }
     .ed-glyph { @apply flex h-8 w-[18px] shrink-0 flex-col gap-px overflow-hidden rounded-[3px] ring-1 ring-white/20; }
     .ed-glyph i { @apply block w-full; }
+    .ed-glyph-stack { @apply relative; }
+    .ed-glyph-stack i { @apply absolute w-auto; }
+    .ed-layouts { @apply grid grid-cols-3 gap-1.5; }
+    .ed-layout { @apply flex flex-col items-center gap-1.5 rounded-[10px] border border-line2 bg-raised px-1 py-2.5 text-center text-[11px] leading-tight font-semibold transition duration-150 hover:border-white/25 active:scale-[0.98]; }
+    .ed-layout.ed-choice-on { @apply border-accent bg-accent/15 text-white; }
+    .ed-layout .ed-glyph { @apply h-12 w-[27px] rounded-[4px]; }
 
     .ed-timeline { @apply shrink-0 border-t border-line bg-ink; }
 
@@ -205,7 +211,7 @@
     .tl-marker { @apply absolute top-1 z-[15] h-3.5 w-3 cursor-pointer bg-yellow-300; clip-path: polygon(0 0, 100% 0, 100% 70%, 50% 100%, 0 70%); }
     .tl-marker:hover { @apply bg-yellow-200; }
     .tl-hint { @apply pointer-events-none fixed z-50 rounded-md bg-black/85 px-2 py-1 font-mono text-[11px] whitespace-nowrap text-white shadow-lg ring-1 ring-white/15; }
-    .tl-menu { @apply fixed z-50 min-w-60 rounded-lg border border-white/10 bg-[#1b1e25] p-1 text-xs shadow-2xl; }
+    .tl-menu { @apply fixed z-50 max-h-[calc(100dvh-16px)] min-w-60 overflow-y-auto rounded-lg border border-white/10 bg-[#1b1e25] p-1 text-xs shadow-2xl; }
     .tl-menu button { @apply flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-white/85 hover:bg-accent hover:text-ink; }
     .tl-menu kbd { @apply ml-auto border-none bg-transparent text-white/40; }
     .tl-menu button:hover kbd { @apply text-ink/60; }

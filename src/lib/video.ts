@@ -1,3 +1,4 @@
+import { camBox, composition, replayZoom } from './layouts';
 import { FFmpeg, FFFSType } from '@ffmpeg/ffmpeg';
 import { appFetch, appUp } from './appServer';
 import { bleepSpans } from './censor';
@@ -247,6 +248,8 @@ async function audioError(file: File): Promise<Error> {
     return new Error(sound ? 'Could not read the audio track. Is this a valid video file?' : 'This video has no sound. Ocean Flow finds clips and makes captions from the sound, so record it with audio on (in OBS: check that Desktop Audio and Mic are not muted).');
 }
 
+/** the blurred copy behind a picture: blurred and 20% darker, the same as the preview's `blur() brightness(0.8)` */
+const BLUR = "boxblur=luma_radius=28:luma_power=2,lutyuv=y='16+(val-16)*0.8':u='128+(val-128)*0.8':v='128+(val-128)*0.8'";
 const even = (v: number) => Math.max(2, Math.floor(v / 2) * 2);
 const hex = (c: string) => '0x' + c.replace('#', '').slice(0, 6);
 const f3 = (n: number) => n.toFixed(3);
@@ -365,14 +368,14 @@ function layout(
      * source this picture shows (after cropping to fill), so a zoom aimed at a point (the eyes)
      * can be centred on it; `fitMap` is used instead for the "fit" layout.
      */
-    const zp = (w: number, h: number, region: 'main' | 'cam' = 'main', area?: Box, fitMap?: (px: number, py: number) => [number, number]) => {
+    const zp = (w: number, h: number, region: 'main' | 'cam' = 'main', area?: Box, fitMap?: (px: number, py: number) => [number, number], canShake = true) => {
         const ft = `in/${FPS}`;
         const mine = zooms.filter((z) => {
             const t = zoomTarget(z, style);
             return t === 'both' || t === region;
         });
         // the facecam bubble never shook, so it still doesn't
-        const shake = region === 'cam' && style.layout === 'pip' ? null : shakeAll;
+        const shake = !canShake || (region === 'cam' && style.layout === 'pip') ? null : shakeAll;
         if (!mine.length && !shake) return '';
         let zexpr = '1';
         let xexpr = 'iw/2-(iw/zoom/2)';
@@ -406,9 +409,10 @@ function layout(
         const mid = zooms.length ? (zooms[0].start + zooms[0].end) / 2 : 0;
         return posAt(cropPoints, mid) * maxX;
     };
+    const comp = composition(style, W, H, vw, vh);
     if (style.layout === 'fit') {
         g.push(`[${v}]split[fa][fb]`);
-        g.push(`[fa]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},boxblur=luma_radius=28:luma_power=2,eq=brightness=-0.07[bg]`);
+        g.push(`[fa]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},${BLUR}[bg]`);
         g.push(`[fb]scale=${W}:${H}:force_original_aspect_ratio=decrease[fg]`);
         const fit = Math.min(W / vw, H / vh);
         const fitMap = (px: number, py: number): [number, number] => [((W - vw * fit) / 2 + px * fit) / W, ((H - vh * fit) / 2 + py * fit) / H];
@@ -439,6 +443,51 @@ function layout(
         g.push(`[pc][pm]alphamerge[pa]`);
         g.push(`[pa][${rim}]overlay=0:0:shortest=1[pip]`);
         g.push(`[bg][pip]overlay=${b.x}:${b.y}:shortest=1[v0]`);
+    } else if (comp) {
+        // several pictures on one frame: each is cropped, sized and zoomed, then laid in its box
+        const { panels } = comp;
+        const names = panels.map((_, i) => `[pn${i}]`).join('');
+        const copies = panels.length + (comp.blur ? 1 : 0);
+        g.push(copies > 1 ? `[${v}]split=${copies}${names}${comp.blur ? '[pnb]' : ''}` : `[${v}]null${names}`);
+        if (comp.blur) g.push(`[pnb]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},${BLUR},setsar=1[on]`);
+        panels.forEach((p, i) => {
+            const b = p.box;
+            const ar = b.w / b.h;
+            let from: string;
+            let area: Box;
+            if (p.kind === 'whole') {
+                from = `scale=${b.w}:${b.h}:flags=bicubic`;
+                area = { x: 0, y: 0, w: vw, h: vh };
+            } else if (p.kind === 'cam') {
+                const c = camBox(style, vw, vh);
+                from = `crop=${c.w}:${c.h}:${c.x}:${c.y},scale=${b.w}:${b.h}:force_original_aspect_ratio=increase,crop=${b.w}:${b.h}`;
+                area = coverBox(c, ar);
+            } else {
+                const gw = even(Math.min(vw, vh * ar));
+                const gh = even(Math.min(vh, vw / ar));
+                const maxX = Math.max(0, vw - gw);
+                const y = Math.round((vh - gh) / 2);
+                from = `crop=w=${gw}:h=${gh}:x='${cropExpr(cropPoints, maxX)}':y=${y},scale=${b.w}:${b.h}:force_original_aspect_ratio=increase:flags=bicubic,crop=${b.w}:${b.h}`;
+                area = coverBox({ x: midCropX(maxX), y, w: gw, h: gh }, ar);
+            }
+            const move = p.zoom === 'still' ? '' : zp(b.w, b.h, p.zoom, area, undefined, false);
+            // with no blurred copy behind them, the first picture is the ground the others are laid on
+            const ground = !comp.blur && i === 0;
+            g.push(`[pn${i}]${from},setsar=1${move}${ground && (b.w < W || b.h < H) ? `,pad=${W}:${H}:${b.x}:${b.y}:black` : ''}[${ground ? 'on' : `pp${i}`}]`);
+        });
+        let on = 'on';
+        panels.forEach((p, i) => {
+            if (!comp.blur && i === 0) return;
+            const b = p.box;
+            const r = p.border ?? 0;
+            const rim = r ? `drawbox=x=${b.x - r}:y=${b.y - r}:w=${b.w + 2 * r}:h=${b.h + 2 * r}:color=white:t=fill` : 'null';
+            g.push(`[${on}]${rim}[rim${i}]`, `[rim${i}][pp${i}]overlay=${b.x}:${b.y}:shortest=1[on${i}]`);
+            on = `on${i}`;
+        });
+        const seams = comp.seams.map((s) => `drawbox=x=${s.x}:y=${s.y}:w=${s.w}:h=${s.h}:color=black:t=fill,`).join('');
+        // a shake moves the finished picture as one, like the preview
+        const whole = shakeAll ? `,zoompan=z='if(${shakeAll},1.1,1)':x='max(0,min(iw-iw/zoom,iw/2-iw/zoom/2+if(${shakeAll},iw*0.022*sin(in*2.7),0)))':y='max(0,min(ih-ih/zoom,ih/2-ih/zoom/2+if(${shakeAll},ih*0.022*cos(in*3.1),0)))':d=1:s=${W}x${H}:fps=${FPS}` : '';
+        g.push(`[${on}]${seams}setsar=1${whole}[v0]`);
     } else {
         const { cw, ch, y } = cropWindow(vw, vh, style.aspect);
         const maxX = Math.max(0, vw - cw);
@@ -659,7 +708,13 @@ function replayCommand(o: RenderOptions, input: string, W: number, H: number, ou
         inputs.push('-loop', '1', '-i', path);
         return `${n++}:v`;
     };
-    let v = layout(o, g, 'vr', W, H, [{ start: 0, end: 100000, scale: 1.18 }], null, [{ t: 0, x: at.x }], rs, addInput);
+    // layouts made of several pictures zoom as one picture in the replay, like the preview
+    const several = !!composition(rs, W, H, o.videoWidth, o.videoHeight);
+    let v = layout(o, g, 'vr', W, H, several ? [] : [{ start: 0, end: 100000, scale: 1.18 }], null, [{ t: 0, x: at.x }], rs, addInput);
+    if (several && replayZoom(rs.layout) > 1) {
+        g.push(`[${v}]zoompan=z=${replayZoom(rs.layout)}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=${W}x${H}:fps=${FPS}[vrz]`);
+        v = 'vrz';
+    }
     if (tm.freeze) {
         g.push(`[${v}]tpad=stop_mode=clone:stop_duration=${(tm.freeze + 0.2).toFixed(2)}[vz]`);
         v = 'vz';
