@@ -43,14 +43,17 @@ Keep the black window open (minimised is fine) while you use the app. Close it t
    game (e.g. GTA 6) in "Game or topic" - it's added as a hashtag.
 4. Click the big button. Keep the tab open. The first time, the free speech
    model downloads once.
-5. Click a clip to open the editor. TIMELINE shortcuts (like Premiere Pro):
+5. Click a clip to open the editor. TIMELINE shortcuts:
      Space play/pause      J K L back/pause/play    Left/Right one frame
-     C razor (click to cut)   Ctrl+K split at the playhead   V normal pointer
+     C cutter (click to cut)  Ctrl+K split at the playhead   V normal pointer
      Q cut from part start to playhead     W cut from playhead to part end
      Delete remove the selected part (gap closes)    Ctrl+Z undo
      M marker   T add text   Z zoom   S snapping on/off   Up/Down jump to cuts
-     "+5s before / +5s after" grabs more video if a clip is too tight.
-   Click a part of the video (V1 row) to give it its own layout:
+     Ctrl+D copy a zoom, text or sound     Ctrl+scroll zoom the timeline
+     The "+5s" buttons at both ends of the video grab more of it.
+     Drag a caption to show it earlier or later, click it to fix its words.
+     Drag the top edge of the timeline to make it taller. "Keys" lists all this.
+   Click a part of the video (Video row) to give it its own layout:
    Facecam + gameplay, facecam bubble (PiP), full screen, or fit + blur.
    Newer ones: facecam below, facecam + whole game, big reaction, side by
    side, square, and close-up. All 11 are in the Layout tab as pictures.

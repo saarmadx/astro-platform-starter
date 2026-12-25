@@ -4,7 +4,7 @@ import { censorText } from './censor';
 import { assFontScale, getTemplate, perLine, TITLE_FONT, DEFAULT_SPEAKER_COLORS, type CaptionTemplate } from './templates';
 import { replayLength, replayMidpoint } from './fx';
 import { keptSegments, toOutput, toOutputClamped } from './timeline';
-import type { Clip, StyleSettings, Word } from './types';
+import type { Clip, Span, StyleSettings, Word } from './types';
 
 export function wordsInRange(words: Word[], start: number, end: number): Word[] {
     return words.filter((w) => w.end > start && w.start < end);
@@ -32,6 +32,44 @@ export function groupTimes(groups: Word[][]): { start: number; end: number }[] {
         const end = next ? Math.min(next[0].start, g[g.length - 1].end + 0.6) : g[g.length - 1].end + 0.4;
         return { start: g[0].start, end: Math.max(end, g[0].start + 0.2) };
     });
+}
+
+/** Shortest time a caption can be squeezed to when the one next to it is moved. */
+const MIN_CAPTION = 0.2;
+
+/**
+ * Moves one caption earlier or later by `delta` seconds. It stays inside its own part of the video, and
+ * the captions next to it are squeezed to make room, so they never overlap or disappear.
+ * Returns the new word list, or null when this caption can't be moved (it runs across a cut).
+ */
+export function moveCaption(words: Word[], groups: DWord[][], i: number, delta: number, segs: Span[]): Word[] | null {
+    const g = groups[i];
+    if (!g?.length || !words[g[0].index] || !words[g[g.length - 1].index]) return null;
+    const startOf = (x: DWord[]) => words[x[0].index].start;
+    const endOf = (x: DWord[]) => words[x[x.length - 1].index].end;
+    const partOf = (w: Word) => segs.findIndex((s) => (w.start + w.end) / 2 >= s.start && (w.start + w.end) / 2 <= s.end);
+    const part = partOf(words[g[0].index]);
+    const whole = (x?: DWord[]) => !!x && x.every((w) => words[w.index] && partOf(words[w.index]) === part);
+    if (part < 0 || !whole(g)) return null;
+    const seg = segs[part];
+    const prev = groups[i - 1];
+    const next = groups[i + 1];
+    const s = startOf(g);
+    const e = endOf(g);
+    const lo = Math.min(s, Math.max(seg.start, prev ? (whole(prev) ? startOf(prev) + MIN_CAPTION : endOf(prev)) : 0));
+    const hi = Math.max(e, Math.min(seg.end, next ? (whole(next) ? endOf(next) - MIN_CAPTION : startOf(next)) : Infinity));
+    const d = Math.max(lo - s, Math.min(hi - e, delta));
+    const out = [...words];
+    for (const w of g) out[w.index] = { ...words[w.index], start: words[w.index].start + d, end: words[w.index].end + d };
+    /** spread a neighbour's words over the time that is left for it */
+    const squeeze = (x: DWord[], from: number, to: number) => {
+        const a = startOf(x);
+        const k = (to - from) / Math.max(0.01, endOf(x) - a);
+        for (const w of x) out[w.index] = { ...words[w.index], start: from + (words[w.index].start - a) * k, end: from + (words[w.index].end - a) * k };
+    };
+    if (whole(prev) && endOf(prev) > s + d) squeeze(prev, startOf(prev), s + d);
+    if (whole(next) && startOf(next) < e + d) squeeze(next, e + d, endOf(next));
+    return out;
 }
 
 export const norm = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{N}']/gu, '');

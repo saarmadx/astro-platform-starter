@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Captions as CaptionsIcon, ChevronLeft, ChevronRight, Download, Flame, Image as ImageIcon, LayoutPanelTop, Layers, Play, Send, Sparkles } from 'lucide-react';
 import { projectEvents } from '../lib/audio';
 import { bleepSpans } from '../lib/censor';
-import { buildSrt, displayWords, groupWords, type DWord } from '../lib/captions';
+import { buildSrt, displayWords, groupWords, moveCaption, type DWord } from '../lib/captions';
 import { drawScene, drawVideoLayer, roundRect, sourcePointAt, stickerBox, wrap } from '../lib/draw';
 import { allSfx, autoReplay, autoSfx, autoShakes, autoTeaser, cutTimes, PIP_DEFAULT, replayLength, replayMidpoint, teaserAt, teaserLength } from '../lib/fx';
 import { playSfx, SFX_KINDS } from '../lib/sfx';
@@ -11,7 +11,7 @@ import { analyseAction } from '../lib/action';
 import { makeFaceZooms, withFaceZooms } from '../lib/facezoom';
 import { outputSize } from '../lib/geometry';
 import { DEFAULT_SPEAKER_COLORS, getTemplate, perLine, TEMPLATES, TITLE_FONT } from '../lib/templates';
-import { ensureSegs, outputDuration, removeRanges, segmentsOf, silenceCuts, skipCut, splitIntoParts, toOutputClamped, toSource, withSegs, trimTo } from '../lib/timeline';
+import { ensureSegs, keptSegments, outputDuration, removeRanges, segmentsOf, silenceCuts, skipCut, splitIntoParts, toOutputClamped, toSource, withSegs, trimTo } from '../lib/timeline';
 import { titleIdeas } from '../lib/titles';
 import { fixPrompt, parseFixes, replacePhrase } from '../lib/fixwords';
 import type { Aspect, Brand, CaptionPosition, Clip, Layout, Project, SfxKind, StyleSettings, Word } from '../lib/types';
@@ -58,6 +58,9 @@ const TABS: { id: Tab; label: string; icon: typeof Play }[] = [
     { id: 'export', label: 'Export', icon: Download }
 ];
 
+/** one step for Undo: the clip as it was and, when the step changed caption words, the words before and after it */
+type Step = { clip: Clip; words?: { before: Word[]; after: Word[] } };
+
 export default function Editor({ project, clipId, video, brand, onChange, onBack, onSelectClip, onAttach, link, onReconnect, attachError }: Props) {
     const ordered = useMemo(() => [...project.clips].sort((a, b) => b.score - a.score), [project.clips]);
     const clip = project.clips.find((c) => c.id === clipId) ?? ordered[0];
@@ -90,7 +93,8 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
     const [busy, setBusy] = useState('');
     const [copied, setCopied] = useState(false);
     const [thumbs, setThumbs] = useState<{ t: number; url: string }[]>([]);
-    const history = useRef<Clip[]>([]);
+    const thumbCache = useRef({ url: '', map: new Map<number, string>() });
+    const history = useRef<Step[]>([]);
     const [historyLen, setHistoryLen] = useState(0);
 
     const videoRef = useRef<HTMLVideoElement>(null);
@@ -105,8 +109,9 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
     const lastStateRef = useRef(0);
     const selectedStickerRef = useRef<number | null>(null);
     const stickerDrag = useRef<null | { i: number; dx: number; dy: number }>(null);
-    const future = useRef<Clip[]>([]);
+    const future = useRef<Step[]>([]);
     const [futureLen, setFutureLen] = useState(0);
+    const capDrag = useRef<null | { words: Word[]; groups: DWord[][]; moved: boolean }>(null);
     const timelineRef = useRef<TimelineApi>(null);
     // the newest project, so several changes in a row each build on the one before
     // (otherwise the second change is made from an old copy and silently undoes the first)
@@ -116,7 +121,7 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
     const fns = useRef<Record<string, (...a: any[]) => any>>({});
     const tl = useMemo(() => {
         const call = (k: string) => (...a: any[]) => fns.current[k]?.(...a);
-        return { seekOut: call('seekOut'), togglePlay: call('togglePlay'), play: call('play'), pause: call('pause'), beginEdit: call('beginEdit'), update: call('update'), undo: call('undo'), redo: call('redo'), select: call('select'), outTime: call('outTime') };
+        return { seekOut: call('seekOut'), togglePlay: call('togglePlay'), play: call('play'), pause: call('pause'), beginEdit: call('beginEdit'), update: call('update'), undo: call('undo'), redo: call('redo'), select: call('select'), moveCaption: call('moveCaption'), outTime: call('outTime') };
     }, []);
 
     useEffect(() => {
@@ -330,31 +335,41 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
                 v.removeAttribute('src');
                 return;
             }
+            if (thumbCache.current.url !== video.url) thumbCache.current = { url: video.url, map: new Map() };
+            const { map } = thumbCache.current;
             const from = Math.max(0, clip.start - 10);
             const to = Math.min(project.duration, clip.end + 10);
-            const step = Math.max(0.75, (to - from) / 80);
+            // always the same grid of times, so pictures made before are used again after a trim
+            let step = 0.5;
+            while ((to - from) / step > 90) step *= 2;
+            const first = Math.ceil(from / step);
+            const all = Array.from({ length: Math.max(1, Math.floor((to - step * first) / step) + 1) }, (_, i) => i);
+            // a few pictures across the whole strip first, then the ones in between
+            const order = [8, 4, 2, 1].flatMap((n) => all.filter((i) => i % n === 0 && (n === 8 || i % (n * 2) !== 0)));
+            const show = () => !cancelled && setThumbs([...map].filter(([t]) => t >= from - step && t <= to + step).map(([t, url]) => ({ t, url })).sort((x, y) => x.t - y.t));
+            show();
             const c = document.createElement('canvas');
-            c.width = 96;
-            c.height = Math.round((96 * v.videoHeight) / v.videoWidth) || 54;
-            const out: { t: number; url: string }[] = [];
-            for (let t = from; t < to && !cancelled; t += step) {
-                await new Promise<void>((r) => {
-                    const timer = setTimeout(r, 3000); // a seek that never finishes doesn't stop the strip
+            c.width = 160;
+            c.height = Math.round((160 * v.videoHeight) / v.videoWidth) || 90;
+            let made = 0;
+            for (const i of order) {
+                if (cancelled) break;
+                const t = (first + i) * step;
+                if (map.has(t)) continue;
+                const got = await new Promise<boolean>((r) => {
+                    const timer = setTimeout(() => r(false), 3000); // a seek that never finishes doesn't stop the strip
                     v.onseeked = () => {
                         clearTimeout(timer);
-                        r();
+                        r(true);
                     };
-                    v.currentTime = t;
+                    v.currentTime = Math.min(t, Math.max(0, v.duration - 0.05) || t);
                 });
+                if (!got) continue;
                 c.getContext('2d')!.drawImage(v, 0, 0, c.width, c.height);
-                out.push({ t, url: c.toDataURL('image/jpeg', 0.6) });
-                // new thumbnails replace old ones as they're made, so the strip never goes blank
-                if (out.length % 6 === 0 && !cancelled) {
-                    const upTo = t;
-                    setThumbs((prev) => [...out, ...prev.filter((x) => x.t > upTo + step / 2)].sort((x, y) => x.t - y.t));
-                }
+                map.set(t, c.toDataURL('image/jpeg', 0.7));
+                if (++made % (made < 12 ? 3 : 8) === 0) show();
             }
-            if (!cancelled) setThumbs(out);
+            show();
             v.removeAttribute('src');
             v.load();
         })();
@@ -377,7 +392,7 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
     const setClip = (patch: Partial<Clip>) => commit({ ...latest.current, clips: latest.current.clips.map((c) => (c.id === clip.id ? { ...c, ...patch } : c)) });
     /** a new step for Undo (what was undone before can't be redone any more) */
     const remember = (c: Clip) => {
-        history.current = [...history.current.slice(-49), c];
+        history.current = [...history.current.slice(-49), { clip: c }];
         setHistoryLen(history.current.length);
         future.current = [];
         setFutureLen(0);
@@ -386,23 +401,51 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
         remember(clip);
         setClip(patch);
     };
+    /** put a remembered step back; returns the opposite step */
+    const applyStep = (st: Step): Step => {
+        const p = latest.current;
+        const next = { ...p, clips: p.clips.map((c) => (c.id === clip.id ? st.clip : c)) };
+        // words are only put back if nothing else changed them since
+        if (st.words && p.transcript && p.transcript.words === st.words.after) next.transcript = { ...p.transcript, words: st.words.before };
+        commit(next);
+        return { clip, words: st.words && { before: st.words.after, after: st.words.before } };
+    };
     const redo = () => {
         const next = future.current.pop();
         setFutureLen(future.current.length);
         if (!next) return;
-        history.current.push(clip);
+        history.current.push(applyStep(next));
         setHistoryLen(history.current.length);
-        commit({ ...latest.current, clips: latest.current.clips.map((c) => (c.id === clip.id ? next : c)) });
     };
     const undo = () => {
         const prev = history.current.pop();
         setHistoryLen(history.current.length);
-        if (prev) {
-            future.current.push(clip);
-            setFutureLen(future.current.length);
-        }
-        if (prev) commit({ ...latest.current, clips: latest.current.clips.map((c) => (c.id === clip.id ? prev : c)) });
+        if (!prev) return;
+        future.current.push(applyStep(prev));
+        setFutureLen(future.current.length);
     };
+    /** new caption words, as a step that can be undone (`same` = still the same drag) */
+    const setWords = (next: Word[], same = false) => {
+        const tr = latest.current.transcript;
+        if (!tr) return;
+        if (!same) remember(clip);
+        const st = history.current[history.current.length - 1];
+        if (st) st.words = { before: (same && st.words?.before) || tr.words, after: next };
+        commit({ ...latest.current, transcript: { ...tr, words: next } });
+    };
+    /** a caption dragged on the timeline: always worked out from how the words were when the drag began */
+    function dragCaption(i: number, delta: number | null) {
+        if (delta === null) {
+            capDrag.current = null;
+            return true;
+        }
+        const d = (capDrag.current ??= { words: latest.current.transcript?.words ?? [], groups, moved: false });
+        const next = moveCaption(d.words, d.groups, i, delta, keptSegments(clip));
+        if (!next) return false;
+        setWords(next, d.moved);
+        d.moved = true;
+        return true;
+    }
 
     /** Adds (or redoes) face zooms for some clips; reads frames from a hidden copy of the video. */
     async function addFaceZooms(ids: string[], aim = latest.current.style.faceAim) {
@@ -503,6 +546,7 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
         update: setClip,
         undo,
         redo,
+        moveCaption: dragCaption,
         select: (sel: Selection) => {
             setSelection(sel);
             if (sel?.type === 'segs') setTab('layout');
@@ -530,7 +574,7 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
             return word;
         });
         all.splice(first, last - first + 1, ...fresh);
-        commit({ ...latest.current, transcript: { ...project.transcript, words: all } });
+        setWords(all);
     }
 
     function removeSilences() {
@@ -794,7 +838,7 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
                                         )}
                                     </div>
                                 </div>
-                                <p className="text-xs text-muted">Caption settings apply to every clip in this project. To fix a caption, click it in the Captions row of the timeline.</p>
+                                <p className="text-xs text-muted">Caption settings apply to every clip in this project. To fix a caption, click it in the Captions row of the timeline. Drag it there to show it earlier or later.</p>
                             </>
                         )}
 
@@ -809,7 +853,7 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
                                     selection?.type !== 'segs' && (
                                         <div className="ed-card">
                                             <p className="text-sm font-semibold">Set every part at once</p>
-                                            <p className="text-xs text-white/50">This clip is cut into {segmentsOf(clip).length} parts. To change only one, click it on the V1 track instead.</p>
+                                            <p className="text-xs text-white/50">This clip is cut into {segmentsOf(clip).length} parts. To change only one, click it in the timeline instead.</p>
                                             <LayoutPicker
                                                 value={(() => {
                                                     // show the layout every part has (none lit when they differ)
@@ -1012,7 +1056,7 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
                                 </div>
                                 <div className="flex flex-col gap-2 rounded-xl bg-white/[0.04] p-3">
                                     <p className="text-sm font-semibold">Jump cuts</p>
-                                    <p className="text-xs text-muted">Removes pauses between words so the clip moves faster. Each kept piece becomes its own part on V1. Undo with Ctrl+Z.</p>
+                                    <p className="text-xs text-muted">Removes pauses between words so the clip moves faster. Each kept piece becomes its own part in the timeline. Undo with Ctrl+Z.</p>
                                     <div className="flex gap-2">
                                         <button className="tl-btn" onClick={removeSilences}>⏩ Remove silences</button>
                                         {segmentsOf(clip).length > 1 && <button className="tl-btn" onClick={() => editClip(withSegs(clip, [{ ...segmentsOf(clip)[0], start: clip.start, end: clip.end }]))}>Restore everything</button>}
@@ -1023,7 +1067,7 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
                                     <p className="text-xs text-muted">
                                         {cutTimes(clip).length
                                             ? `Adds an effect at each of the ${cutTimes(clip).length} cut${cutTimes(clip).length > 1 ? 's' : ''} between parts, so jumps feel deliberate.`
-                                            : 'Cut the clip into parts first (C or Ctrl+K in the timeline, or Remove silences). Every cut then gets this effect.'}
+                                            : 'Cut the clip into parts first (the Split button in the timeline, or Remove silences). Every cut then gets this effect.'}
                                     </p>
                                     <Segmented
                                         value={clip.transition?.kind ?? 'none'}
@@ -1243,6 +1287,16 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
             </div>
 
             <div className="ed-timeline">
+            {selCaption && selection?.type === 'caption' && (
+                <div className="tl-capedit">
+                <CaptionEditor
+                    key={`${selection.i}-${selCaption[0].index}`}
+                    text={selCaption.map((w) => project.transcript?.words[w.index]?.text ?? w.text).join(' ')}
+                    onSave={(t) => editCaption(selection.i, t)}
+                    onClose={() => setSelection(null)}
+                />
+                </div>
+            )}
             <Timeline
                 ref={timelineRef}
                 clip={clip}
@@ -1257,7 +1311,8 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
                 hasMusic={!!project.music}
                 selection={selection}
                 setSelection={tl.select}
-                getOutTime={tl.outTime}
+                onMoveCaption={tl.moveCaption}
+                aspect={project.width && project.height ? project.width / project.height : 16 / 9}
                 onSeekOut={tl.seekOut}
                 onTogglePlay={tl.togglePlay}
                 onPlay={tl.play}
@@ -1271,14 +1326,6 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
             />
             </div>
 
-            {selCaption && selection?.type === 'caption' && (
-                <CaptionEditor
-                    key={`${selection.i}-${selCaption[0].index}`}
-                    text={selCaption.map((w) => project.transcript?.words[w.index]?.text ?? w.text).join(' ')}
-                    onSave={(t) => editCaption(selection.i, t)}
-                    onClose={() => setSelection(null)}
-                />
-            )}
         </div>
     );
 }
@@ -1378,11 +1425,11 @@ function FixWords({ project, onChange }: { project: Project; onChange: (p: Proje
 function CaptionEditor({ text, onSave, onClose }: { text: string; onSave: (t: string) => void; onClose: () => void }) {
     const [value, setValue] = useState(text);
     return (
-        <div className="panel flex flex-wrap items-center gap-2 p-3">
-            <span className="text-sm font-semibold">Edit caption</span>
+        <div className="panel flex items-center gap-2 p-2">
+            <span className="hidden pl-2 text-sm font-semibold whitespace-nowrap sm:block">Edit caption</span>
             <input
                 autoFocus
-                className="input min-w-0 grow text-sm"
+                className="input !w-0 min-w-0 grow !py-2 text-sm"
                 value={value}
                 onChange={(e) => setValue(e.target.value)}
                 onKeyDown={(e) => {
@@ -1834,7 +1881,7 @@ Reply with ONLY a JSON object like:
     );
 }
 
-/** Layout settings for the parts selected on V1 of the timeline. */
+/** Layout settings for the parts selected in the timeline. */
 function PartInspector({ clip, style, selection, editClip, setClip }: { clip: Clip; style: StyleSettings; selection: Selection; editClip: (p: Partial<Clip>) => void; setClip: (p: Partial<Clip>) => void }) {
     const segs = segmentsOf(clip);
     const ids = selection?.type === 'segs' ? selection.ids : [];
@@ -1844,7 +1891,7 @@ function PartInspector({ clip, style, selection, editClip, setClip }: { clip: Cl
             <div className="ed-card ed-hint">
                 <Layers size={16} className="shrink-0 text-accent" />
                 <p>
-                    <b>Different layout for each moment:</b> cut the video with <kbd>C</kbd> (razor) or <kbd>Ctrl+K</kbd>, then click a part on the <b>V1</b> track to give it its own layout, like facecam + gameplay for one moment and full screen for the next.
+                    <b>Different layout for each moment:</b> cut the video with the <b>Split</b> button in the timeline (or <kbd>Ctrl+K</kbd>), then click a part to give it its own layout, like facecam + gameplay for one moment and full screen for the next.
                 </p>
             </div>
         );
