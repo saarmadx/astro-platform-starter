@@ -5,6 +5,9 @@ import { enqueueExport, useExportJobs } from '../lib/exportQueue';
 import type { Quality } from '../lib/video';
 import { chatPrompt, splitForChat } from '../lib/prompts';
 import { displayWords, groupWords } from '../lib/captions';
+import { chatStates } from '../lib/chatOverlay';
+import { bleepSpans } from '../lib/censor';
+import { parseChatAnswer } from '../lib/freepick';
 import { drawScene } from '../lib/draw';
 import { outputSize } from '../lib/geometry';
 import { outputDuration, skipCut } from '../lib/timeline';
@@ -57,7 +60,12 @@ function lastStep(id: string): string {
     }
 }
 
-export const safeName = (t: string) => t.replace(/[^\w\- ]+/g, '').trim().slice(0, 60) || 'clip';
+/** A title as a file name: letters of every language stay, signs Windows doesn't allow go. */
+export const safeName = (t: string) => {
+    const n = [...t.normalize('NFC').replace(/[^\p{L}\p{M}\p{N}_\- ]+/gu, '').replace(/\s+/g, ' ').trim()].slice(0, 60).join('').trim();
+    // names Windows keeps for itself
+    return !n || /^(con|prn|aux|nul|com\d|lpt\d)$/i.test(n) ? 'clip' : n;
+};
 
 export default function ProjectView({ project, video, progress, error, brand, onOpenClip, onAttach, link, onReconnect, onRegenerate, onRecaption, onDelete, onChange, onPaste, onSwitchCaptions, onBack }: Props) {
     const [sort, setSort] = useState<'score' | 'time'>('score');
@@ -240,13 +248,21 @@ export default function ProjectView({ project, video, progress, error, brand, on
                             accept=".json,.txt,.log,application/json,text/plain"
                             className="sr-only"
                             onChange={async (e) => {
-                                const f = e.target.files?.[0];
+                                const input = e.target;
+                                const f = input.files?.[0];
                                 if (!f) return;
-                                const msgs = parseChat(await f.text());
+                                const text = await f.text().catch(() => '');
+                                input.value = ''; // so the same file can be chosen again
+                                const msgs = parseChat(text);
+                                if (!msgs.length) {
+                                    // the wrong file must not replace a chat that works
+                                    setChatMsg(`No chat messages with times were found in “${f.name}”. Choose a Twitch or YouTube chat replay (.json), or a text file with lines like “12:34 name: message”.${project.chat ? ' The chat you added before is still here.' : ''}`);
+                                    return;
+                                }
                                 const spikes = chatSpikes(msgs);
                                 onChange({ ...project, chat: { name: f.name, spikes, messages: keepMessages(msgs) } });
                                 setChatMsg(
-                                    (spikes.length ? `Found ${spikes.length} moments where chat exploded. Click “Find new clips” to use them.` : 'No chat spikes found in that file (is it a Twitch/YouTube chat replay with timestamps?).') +
+                                    (spikes.length ? `Found ${spikes.length} moments where chat exploded. Click “Find new clips” to use them.` : 'The chat was added, but it has no moments where chat exploded.') +
                                         (msgs.length ? ` ${msgs.length} messages can also be shown on screen: Effects tab → Chat on screen.` : '')
                                 );
                             }}
@@ -300,6 +316,12 @@ export default function ProjectView({ project, video, progress, error, brand, on
             )}
 
             {project.status === 'awaiting-paste' && project.transcript && !progress && <PastePanel project={project} onPaste={onPaste} />}
+            {!!project.previousClips?.length && !progress && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white/[0.04] px-3 py-2 text-sm text-muted" data-previous-clips>
+                    <span>Your {project.previousClips.length} earlier clip{project.previousClips.length > 1 ? 's are' : ' is'} kept, with the edits you made.</span>
+                    <button className="tl-btn" onClick={() => onChange({ ...project, clips: project.previousClips!, previousClips: project.clips.length ? project.clips : undefined, status: 'ready' })}>↩ Switch back to them</button>
+                </div>
+            )}
             {chatMsg && <p className="rounded-lg bg-sky-500/10 px-3 py-2 text-sm text-sky-100">{chatMsg}</p>}
             {compile && video && <CompilationMaker project={project} clips={clips} video={video} brand={brand} onClose={() => setCompile(false)} />}
             {reel && video && <ReelPreview project={project} clips={clips} start={reelStart} video={video} brand={brand} onClose={() => setReel(false)} onOpen={onOpenClip} />}
@@ -428,12 +450,17 @@ function PastePanel({ project, onPaste }: { project: Project; onPaste: (answer: 
         setErr('');
         setBusy(true);
         try {
-            // merge all pasted answers into one list
-            const lists = answers.filter((a) => a.trim()).map((a) => {
-                const m = a.match(/\[[\s\S]*\]/);
-                return m ? m[0].trim().slice(1, -1).trim() : '';
+            // check every part by itself, so a bad one can be named
+            answers.forEach((a, i) => {
+                if (!a.trim() || parts.length < 2) return;
+                try {
+                    parseChatAnswer(a, project.duration);
+                } catch (e) {
+                    // Claude may answer [] when a part has nothing good in it
+                    if (!/^\s*(```(json)?)?\s*\[\s*\]\s*(```)?\s*$/.test(a)) throw new Error(`Part ${i + 1}: ${(e as Error).message} You can also empty that box and continue with the other parts.`);
+                }
             });
-            await onPaste(lists.length > 1 ? `[${lists.filter(Boolean).join(',')}]` : answers.find((a) => a.trim()) ?? '');
+            await onPaste(answers.filter((a) => a.trim()).join('\n'));
         } catch (e) {
             setErr((e as Error).message);
         } finally {
@@ -496,8 +523,10 @@ function ReelPreview({ project, clips, start = 0, video, brand, onClose, onOpen 
     const clip = clips[i];
     const groups = useMemo(() => groupWords(displayWords(project.transcript?.words ?? [], clip, project.style, project.speakers, false), perLine(project.style)), [clip, project]);
     const size = outputSize(project.style.aspect, 540);
-    const ref = useRef({ clip, groups, i });
-    ref.current = { clip, groups, i };
+    const chat = useMemo(() => (project.style.chatOverlay?.on ? chatStates(clip, project.chat?.messages) : []), [clip, project]);
+    const bleeps = useMemo(() => (project.style.censor === 'bleep' ? bleepSpans((project.transcript?.words ?? []).filter((w) => w.end > clip.start && w.start < clip.end)) : []), [clip, project]);
+    const ref = useRef({ clip, groups, i, chat, bleeps });
+    ref.current = { clip, groups, i, chat, bleeps };
 
     useEffect(() => {
         const v = vRef.current;
@@ -521,7 +550,10 @@ function ReelPreview({ project, clips, start = 0, video, brand, onClose, onOpen 
                     else if (clips.length > 1) setI(0);
                     else v.currentTime = r.clip.start;
                 }
-                drawScene(c.getContext('2d')!, v, v.currentTime, { clip: r.clip, style: project.style, brand, groups: r.groups, logo });
+                // swears are silent here (the editor and the export play the beep)
+                const quiet = r.bleeps.some((b) => v.currentTime >= b.start && v.currentTime < b.end);
+                if (quiet !== v.muted) v.muted = quiet;
+                drawScene(c.getContext('2d')!, v, v.currentTime, { clip: r.clip, style: project.style, brand, groups: r.groups, logo, chat: r.chat });
             }
             raf = requestAnimationFrame(loop);
         };
@@ -610,6 +642,7 @@ function CompilationMaker({ project, clips, video, brand, onClose }: { project: 
                     speakers: project.speakers,
                     music: project.music,
                     chat: project.chat?.messages,
+                    needSound: true,
                     onProgress: (r) => setBusy(`Rendering clip ${i + 1} of ${order.length} · ${Math.round(r * 100)}%`)
                 });
                 parts.push(new Uint8Array(await blob.arrayBuffer()));
@@ -637,7 +670,7 @@ function CompilationMaker({ project, clips, video, brand, onClose }: { project: 
                             <input type="checkbox" checked={chosen.includes(c.id)} onChange={(e) => setChosen(e.target.checked ? [...chosen, c.id] : chosen.filter((x) => x !== c.id))} className="size-4 accent-[var(--color-accent)]" />
                             <span className={`rounded px-1.5 text-xs font-bold ${scoreTone(c.score)}`}>{c.score}</span>
                             <span className="min-w-0 flex-1 truncate">{c.title}</span>
-                            <span className="text-xs text-muted tabular-nums">{fmt(c.end - c.start)}</span>
+                            <span className="text-xs text-muted tabular-nums">{fmt(outputDuration(c))}</span>
                         </label>
                     ))}
                 </div>

@@ -53,6 +53,15 @@ export function withSegs(clip: Clip, segs: Seg[]): Partial<Clip> {
     return { segs: sorted, start: sorted[0].start, end: sorted[sorted.length - 1].end, cuts: [], splits: [] };
 }
 
+/** New start and end for a clip: parts outside are dropped, the first and last part reach the new edges. */
+export function trimTo(clip: Clip, start: number, end: number): Partial<Clip> {
+    const inside = segmentsOf(clip).filter((s) => s.end > start + 0.05 && s.start < end - 0.05).map((s) => ({ ...s, start: Math.max(s.start, start), end: Math.min(s.end, end) }));
+    if (!inside.length) return withSegs(clip, [{ ...segmentsOf(clip)[0], id: newSegId(), start, end }]);
+    inside[0].start = start;
+    inside[inside.length - 1].end = end;
+    return withSegs(clip, inside);
+}
+
 /** Make sure a clip uses the parts model (used when an older clip is opened in the editor). */
 export function ensureSegs(clip: Clip): Clip {
     if (clip.segs?.length) return clip;

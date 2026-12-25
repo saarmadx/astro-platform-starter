@@ -339,7 +339,7 @@ export default function Studio() {
             return n;
         });
         const found2 = style;
-        const p = patch(project.id, (cur) => ({ ...cur, status: 'clipping', clips, style: searched ? { ...cur.style, layout: found2.layout, facecam: found2.facecam } : cur.style }));
+        const p = patch(project.id, (cur) => ({ ...cur, status: 'clipping', clips, previousClips: cur.clips.length ? cur.clips : cur.previousClips, style: searched ? { ...cur.style, layout: found2.layout, facecam: found2.facecam } : cur.style }));
         if (!p) return; // deleted meanwhile
         await reframe(p, url);
         const local = (p.options.asr ?? 'local') === 'local' && !p.options.captionsOnly;
@@ -421,7 +421,7 @@ export default function Studio() {
         if (!p) return;
         const clips = parseChatAnswer(answer, p.duration); // throws a readable error
         if (!vid) {
-            patch(id, (cur) => ({ ...cur, clips, status: 'ready' }));
+            patch(id, (cur) => ({ ...cur, clips, previousClips: cur.clips.length ? cur.clips : cur.previousClips, status: 'ready' }));
             return;
         }
         try {

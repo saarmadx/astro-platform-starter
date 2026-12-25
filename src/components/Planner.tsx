@@ -18,7 +18,6 @@ const CHECKS: { id: Check; label: string }[] = [
     { id: 'scheduled', label: 'Scheduled' },
     { id: 'pinned', label: 'Pinned comment' }
 ];
-const DAY = 86400000;
 
 function loadPlan(): Plan {
     try {
@@ -38,6 +37,13 @@ const startOfDay = (t: number) => {
     d.setHours(0, 0, 0, 0);
     return d.getTime();
 };
+/** the same time n days later (days are 23 or 25 hours long when the clocks change) */
+const addDays = (t: number, n: number) => {
+    const d = new Date(t);
+    d.setDate(d.getDate() + n);
+    return d.getTime();
+};
+const timeLabel = (t: number) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 const atHour = (day: number, h: number) => {
     const d = new Date(day);
     d.setHours(h, 0, 0, 0);
@@ -112,7 +118,8 @@ export default function Planner({ projects, onOpenClip }: { projects: Project[];
             setPlan({ ...plan, items: plan.items.map((i) => (i.id === id ? { ...i, at } : other && i.id === other.id && moving ? { ...i, at: moving.at } : i)) });
             return;
         }
-        if (slotTaken(at)) return;
+        // something else was dropped here (text, a link, a file)
+        if (slotTaken(at) || !entries.has(key) || planned.has(key)) return;
         setPlan({ ...plan, items: [...plan.items, { id: `pl${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`, projectId, clipId, at, done: {} }] });
     };
     /** future slots from now on, day by day */
@@ -120,7 +127,7 @@ export default function Planner({ projects, onOpenClip }: { projects: Project[];
         const out: number[] = [];
         for (let d = 0; d < 60 && out.length < count; d++)
             for (const h of hours) {
-                const t = atHour(startOfDay(now) + d * DAY, h);
+                const t = atHour(addDays(startOfDay(now), d), h);
                 if (t > now + 10 * 60000 && !slotTaken(t) && !out.includes(t)) out.push(t);
                 if (out.length >= count) break;
             }
@@ -164,9 +171,17 @@ export default function Planner({ projects, onOpenClip }: { projects: Project[];
             return overlap > 0.5 * Math.min(a.end - a.start, b.end - b.start);
         });
     };
-    const weekStart = startOfDay(now) + week * 7 * DAY;
-    const days = Array.from({ length: 7 }, (_, d) => weekStart + d * DAY);
-    const emptyDays = days.filter((d) => d + DAY > now && !items.some((i) => i.at >= d && i.at < d + DAY));
+    const weekStart = addDays(startOfDay(now), week * 7);
+    const days = Array.from({ length: 7 }, (_, d) => addDays(weekStart, d));
+    const emptyDays = days.filter((d) => addDays(d, 1) > now && !items.some((i) => i.at >= d && i.at < addDays(d, 1)));
+
+    /** a day's posting times, plus every clip planned at another time (so no planned clip is ever hidden) */
+    const slotsOf = (d: number): { t: number; it?: PlanItem }[] => {
+        const times = [...new Set(hours.map((h) => atHour(d, h)))].map((t) => ({ t, it: items.find((i) => i.at === t) }));
+        const shown = new Set(times.map((x) => x.it?.id));
+        const others = items.filter((i) => i.at >= d && i.at < addDays(d, 1) && !shown.has(i.id)).map((it) => ({ t: it.at, it }));
+        return [...times, ...others].sort((a, b) => a.t - b.t);
+    };
 
     // ---------- your best times ----------
     const results = items.filter((i) => i.posted && typeof i.views === 'number');
@@ -268,13 +283,12 @@ export default function Planner({ projects, onOpenClip }: { projects: Project[];
                                     <div key={d} className="border-r border-white/[0.06] last:border-r-0">
                                         <p className={`border-b border-white/[0.06] px-2 py-2 text-center text-xs font-bold ${startOfDay(now) === d ? 'text-accent' : 'text-white/70'}`}>{startOfDay(now) === d ? `Today · ${dayLabel(d).split(' ').slice(1).join(' ')}` : dayLabel(d)}</p>
                                         <div className="flex flex-col gap-2 p-2">
-                                            {hours.map((h) => {
-                                                const t = atHour(d, h);
-                                                const it = items.find((i) => i.at === t);
+                                            {slotsOf(d).map(({ t, it }) => {
                                                 const past = t < now;
                                                 return (
                                                     <div
-                                                        key={h}
+                                                        key={it?.id ?? t}
+                                                        data-slot={t}
                                                         onDragOver={(ev) => ev.preventDefault()}
                                                         onDrop={(ev) => {
                                                             ev.preventDefault();
@@ -282,7 +296,7 @@ export default function Planner({ projects, onOpenClip }: { projects: Project[];
                                                         }}
                                                         className={`min-h-[86px] rounded-lg border p-1.5 ${it ? 'border-white/15 bg-white/[0.04]' : past ? 'border-dashed border-white/5' : 'border-dashed border-white/15 hover:border-accent/50'}`}
                                                     >
-                                                        <p className="mb-1 text-[10px] font-semibold text-white/40">{hourLabel(h)}</p>
+                                                        <p className="mb-1 text-[10px] font-semibold text-white/40">{new Date(t).getMinutes() ? timeLabel(t) : hourLabel(new Date(t).getHours())}</p>
                                                         {it ? <SlotCard item={it} entry={entryOf(it)!} warn={sameMoment(it)} onOpen={() => setOpen(it.id)} /> : <p className="pt-3 text-center text-[10px] text-white/25">{past ? '' : 'Drop a clip'}</p>}
                                                     </div>
                                                 );

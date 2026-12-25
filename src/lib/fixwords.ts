@@ -1,5 +1,6 @@
 // Fixing misheard words across a whole transcript: find & replace (words or phrases), and a
 // Claude chat prompt that lists likely mishearings (names, slang, game terms) to fix in one go.
+import { readObjects } from './answers';
 import type { Word } from './types';
 
 const norm = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{N}']/gu, '');
@@ -56,12 +57,10 @@ ${text}
 }
 
 export function parseFixes(answer: string): { wrong: string; right: string }[] {
-    const a = answer.indexOf('[');
-    const b = answer.lastIndexOf(']');
-    if (a < 0 || b <= a) throw new Error('No list found. Copy Claude’s whole answer, including the [ and ] brackets.');
-    const data = JSON.parse(answer.slice(a, b + 1));
-    if (!Array.isArray(data)) throw new Error('Expected a list of fixes.');
+    const data = readObjects(answer, (o) => typeof o.wrong === 'string' && typeof o.right === 'string');
+    // "[]" is a real answer: nothing was misheard
+    if (!data.length && !/\[\s*\]/.test(answer)) throw new Error('No list of fixes found. Copy Claude’s whole answer, including the [ and ] brackets.');
     return data
-        .filter((x) => x && typeof x.wrong === 'string' && typeof x.right === 'string' && x.wrong.trim() && x.wrong.trim() !== x.right.trim())
+        .filter((x) => x.wrong.trim() && x.wrong.trim() !== x.right.trim())
         .map((x) => ({ wrong: x.wrong.trim(), right: x.right.trim() }));
 }

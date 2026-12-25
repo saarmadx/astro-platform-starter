@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Captions as CaptionsIcon, ChevronLeft, ChevronRight, Download, Flame, Image as ImageIcon, LayoutPanelTop, Layers, Play, Send, Sparkles } from 'lucide-react';
 import { projectEvents } from '../lib/audio';
 import { bleepSpans } from '../lib/censor';
@@ -11,7 +11,7 @@ import { analyseAction } from '../lib/action';
 import { makeFaceZooms, withFaceZooms } from '../lib/facezoom';
 import { outputSize } from '../lib/geometry';
 import { DEFAULT_SPEAKER_COLORS, getTemplate, perLine, TEMPLATES, TITLE_FONT } from '../lib/templates';
-import { ensureSegs, outputDuration, removeRanges, segmentsOf, silenceCuts, skipCut, splitIntoParts, toOutputClamped, toSource, withSegs } from '../lib/timeline';
+import { ensureSegs, outputDuration, removeRanges, segmentsOf, silenceCuts, skipCut, splitIntoParts, toOutputClamped, toSource, withSegs, trimTo } from '../lib/timeline';
 import { titleIdeas } from '../lib/titles';
 import { fixPrompt, parseFixes, replacePhrase } from '../lib/fixwords';
 import type { Aspect, Brand, CaptionPosition, Clip, Layout, Project, SfxKind, StyleSettings, Word } from '../lib/types';
@@ -21,6 +21,7 @@ import { enqueueExport, useExportJobs } from '../lib/exportQueue';
 import { exportChecks } from '../lib/exportChecks';
 import { saveStylePrefs } from '../lib/stylePrefs';
 import { chatStates } from '../lib/chatOverlay';
+import { readObjects, readTexts, readTime } from '../lib/answers';
 import { applyVocab, parseVocab } from '../lib/vocab';
 import { DEFAULT_EXPORT, loadExportPrefs, saveExportPrefs, type ExportPrefs } from '../lib/exportPrefs';
 import { applyFx, currentFx, loadPresets, savePresets, type Preset } from '../lib/presets';
@@ -29,7 +30,7 @@ import { safeName, saveBlob } from './ProjectView';
 import type { LoadedVideo } from './Studio';
 import { composition, hasCamSize, hasFacecam, hasPosition } from '../lib/layouts';
 import Timeline, { LAYOUTS, timecode, type Selection, type TimelineApi } from './Timeline';
-import { Bar, MissingVideo, scoreTone, TemplateSwatch } from './ui';
+import { Bar, MissingVideo, TemplateSwatch } from './ui';
 import type { Reopened } from '../lib/videoLinks';
 
 type Props = {
@@ -374,11 +375,15 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
     };
     const setStyle = (patch: Partial<StyleSettings>) => commit({ ...latest.current, style: { ...latest.current.style, ...patch } });
     const setClip = (patch: Partial<Clip>) => commit({ ...latest.current, clips: latest.current.clips.map((c) => (c.id === clip.id ? { ...c, ...patch } : c)) });
-    const editClip = (patch: Partial<Clip>) => {
-        history.current = [...history.current.slice(-49), clip];
+    /** a new step for Undo (what was undone before can't be redone any more) */
+    const remember = (c: Clip) => {
+        history.current = [...history.current.slice(-49), c];
         setHistoryLen(history.current.length);
         future.current = [];
         setFutureLen(0);
+    };
+    const editClip = (patch: Partial<Clip>) => {
+        remember(clip);
         setClip(patch);
     };
     const redo = () => {
@@ -416,10 +421,7 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
                 const r = await makeFaceZooms(v, c, tr.words, tr.energy, latest.current.style, aim);
                 zooms += r.total;
                 found += r.found;
-                if (id === clip.id) {
-                    history.current = [...history.current.slice(-49), c];
-                    setHistoryLen(history.current.length);
-                }
+                if (id === clip.id) remember(c);
                 commit({ ...latest.current, clips: latest.current.clips.map((x) => (x.id === id ? { ...x, zooms: withFaceZooms(x, r.zooms) } : x)) });
             }
             const where = ids.length > 1 ? `${ids.length} clips` : 'this clip';
@@ -440,10 +442,7 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
         }
     }
     function removeFaceZooms(ids: string[]) {
-        if (ids.includes(clip.id)) {
-            history.current = [...history.current.slice(-49), clip];
-            setHistoryLen(history.current.length);
-        }
+        if (ids.includes(clip.id)) remember(clip);
         commit({ ...latest.current, clips: latest.current.clips.map((x) => (ids.includes(x.id) ? { ...x, zooms: (x.zooms ?? []).filter((z) => !z.face) } : x)) });
         setFaceMsg('');
     }
@@ -500,12 +499,7 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
         togglePlay,
         play: () => { const v = videoRef.current; if (v?.paused) togglePlay(); },
         pause: () => videoRef.current?.pause(),
-        beginEdit: () => {
-            history.current = [...history.current.slice(-49), clip];
-            setHistoryLen(history.current.length);
-            future.current = [];
-            setFutureLen(0);
-        },
+        beginEdit: () => remember(clip),
         update: setClip,
         undo,
         redo,
@@ -584,10 +578,12 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
         setBusy('Finding the speaker…');
         try {
             const res = await analyseClip(video.url, clip.start, clip.end, style.aspect);
-            setClip({ track: res.track, thumb: res.thumb });
-        } finally {
-            setBusy('');
+            editClip({ track: res.track, thumb: res.thumb });
+            setBusy(res.track?.length ? 'The frame follows the speaker again.' : 'No face found in this clip.');
+        } catch {
+            setBusy('Could not read the video to find the speaker.');
         }
+        setTimeout(() => setBusy(''), 3000);
     }
 
     /** is a layout like this used by the clip, or by one of its parts? */
@@ -1161,7 +1157,7 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
                                     isMoment(clip) && <Bar label="Moment strength" value={clip.score} />
                                 )}
                                 <p className="text-sm text-muted">{clip.reason}</p>
-                                <ImprovePanel clip={clip} words={words} setClip={editClip} />
+                                <ImprovePanel clip={clip} words={words} duration={project.duration} setClip={editClip} />
                                 <Field label="Title ideas (click one to use it)">
                                     <div className="flex flex-col gap-1.5">
                                         {titleIdeas(clip).map((t) => (
@@ -1758,10 +1754,8 @@ function TranslatePanel({ clip, groups, style, setStyle, setClip }: { clip: Clip
                             disabled={!answer.trim()}
                             onClick={() => {
                                 try {
-                                    const a = answer.indexOf('[');
-                                    const b = answer.lastIndexOf(']');
-                                    const arr = JSON.parse(answer.slice(a, b + 1)) as unknown[];
-                                    if (!Array.isArray(arr) || !arr.length) throw new Error();
+                                    const arr = readTexts(answer);
+                                    if (!arr) throw new Error();
                                     setClip({ translation: { language: lang, lines: times.map((t, i) => ({ ...t, text: String(arr[i] ?? '') })).filter((l) => l.text.trim()) } });
                                     setStyle({ captionLang: style.captionLang && style.captionLang !== 'original' ? style.captionLang : 'both' });
                                     setAnswer('');
@@ -1783,7 +1777,7 @@ function TranslatePanel({ clip, groups, style, setStyle, setClip }: { clip: Clip
 }
 
 /** Ask a free Claude chat to improve this one clip (trim points, title, hook, hashtags). */
-function ImprovePanel({ clip, words, setClip }: { clip: Clip; words: Word[]; setClip: (p: Partial<Clip>) => void }) {
+function ImprovePanel({ clip, words, duration, setClip }: { clip: Clip; words: Word[]; duration: number; setClip: (p: Partial<Clip>) => void }) {
     const [answer, setAnswer] = useState('');
     const [msg, setMsg] = useState('');
     const ctx = words.filter((w) => w.end > clip.start - 30 && w.start < clip.end + 15);
@@ -1816,12 +1810,12 @@ Reply with ONLY a JSON object like:
                 disabled={!answer.trim()}
                 onClick={() => {
                     try {
-                        const o = JSON.parse(answer.slice(answer.indexOf('{'), answer.lastIndexOf('}') + 1));
+                        const o = readObjects(answer, (x) => ['start', 'title', 'hook', 'description'].some((k) => k in x))[0];
+                        if (!o) throw new Error();
                         const patch: Partial<Clip> = {};
-                        if (typeof o.start === 'number' && typeof o.end === 'number' && o.end - o.start >= 3) {
-                            patch.start = Math.max(0, o.start);
-                            patch.end = o.end;
-                        }
+                        const from = readTime(o.start);
+                        const to = readTime(o.end);
+                        if (from !== null && to !== null && Math.min(duration, to) - Math.max(0, from) >= 3) Object.assign(patch, trimTo(clip, Math.max(0, from), Math.min(duration, to)));
                         for (const k of ['title', 'hook', 'description'] as const) if (typeof o[k] === 'string') patch[k] = o[k];
                         for (const k of ['hashtags', 'keywords', 'altTitles'] as const) if (Array.isArray(o[k])) patch[k] = o[k].map(String);
                         if (Array.isArray(o.emojis)) patch.emojis = o.emojis.filter((e: any) => e?.word && e?.emoji).map((e: any) => ({ word: String(e.word), emoji: String(e.emoji) }));

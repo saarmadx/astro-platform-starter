@@ -167,6 +167,8 @@ export type Project = {
     status: 'transcribing' | 'clipping' | 'awaiting-paste' | 'ready' | 'error';
     transcript?: Transcript;
     clips: Clip[];
+    /** the clips from before the last "Find new clips", so edits are never lost by accident */
+    previousClips?: Clip[];
     style: StyleSettings;
     options: {
         minSeconds: number;

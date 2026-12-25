@@ -9,7 +9,7 @@ export type Msg = { t: number; text: string; user?: string };
 const LAUGH = /(\b(lol|lmao|lmfao|rofl|kekw|lul|lulw|omegalul|icant|xd|dead|bruh|haha+|hehe+|jaja+|kek|pepelaugh)\b|😂|🤣|💀|😭)/i;
 
 function parseClock(s: string): number | null {
-    const m = s.match(/^(?:(\d+):)?(\d{1,2}):(\d{2})(?:\.\d+)?$/);
+    const m = s.match(/^(?:(\d+):)?(\d{1,3}):(\d{2})(?:\.\d+)?$/);
     if (!m) return null;
     return +(m[1] ?? 0) * 3600 + +m[2] * 60 + +m[3];
 }
@@ -47,7 +47,7 @@ export function parseChat(text: string): Msg[] {
     // plain text: "[0:12:34] user: message" or "12:34 message"
     const out: Msg[] = [];
     for (const line of trimmed.split('\n')) {
-        const m = line.match(/^\s*\[?((?:\d+:)?\d{1,2}:\d{2}(?:\.\d+)?)\]?\s+(.*)$/);
+        const m = line.match(/^\s*\[?((?:\d+:)?\d{1,3}:\d{2}(?:\.\d+)?)\]?\s+(.*)$/);
         if (!m) continue;
         const t = parseClock(m[1]);
         // "name: message" (a short name before the first colon)
@@ -61,10 +61,12 @@ export function parseChat(text: string): Msg[] {
  * Finds chat spikes: 5-second windows with far more messages or laughs than usual.
  * Chat reacts a few seconds late, so times are moved earlier by `delay`.
  */
-export function chatSpikes(msgs: Msg[], delay = 5): { t: number; count: number; laughs: number }[] {
+export function chatSpikes(all: Msg[], delay = 5): { t: number; count: number; laughs: number }[] {
+    // some replays start with messages from the waiting room, before the stream (negative times)
+    const msgs = all.filter((m) => m.t >= 0);
     if (msgs.length < 10) return [];
     const W = 5;
-    const end = Math.max(...msgs.map((m) => m.t));
+    const end = msgs.reduce((a, m) => Math.max(a, m.t), 0);
     const bins = Array.from({ length: Math.ceil(end / W) + 1 }, () => ({ count: 0, laughs: 0 }));
     for (const m of msgs) {
         const b = bins[Math.floor(m.t / W)];
@@ -88,8 +90,9 @@ export function chatEvents(spikes: { t: number; count: number; laughs: number }[
 
 /** Messages kept with a project so they can be shown on screen (trimmed so projects stay small). */
 export function keepMessages(msgs: Msg[]): Msg[] {
-    return msgs
-        .filter((m) => m.text.trim())
-        .slice(0, 80000)
+    const MAX = 80000;
+    const list = msgs.filter((m) => m.t >= 0 && m.text.trim());
+    // a huge chat is thinned out evenly, so the end of a long stream still has messages
+    return (list.length > MAX ? Array.from({ length: MAX }, (_, i) => list[Math.floor((i * list.length) / MAX)]) : list)
         .map((m) => ({ t: Math.round(m.t * 100) / 100, text: m.text.trim().slice(0, 140), user: m.user?.slice(0, 25) }));
 }

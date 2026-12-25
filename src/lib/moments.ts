@@ -18,7 +18,8 @@ const norm = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{N}']/gu, '');
 const LAUGH = /^(ha){2,}h?$|^(he){2,}$|^lol$|^lmao$|^lmfao$|^rofl$|^laugh/;
 const STRONG = new Set(['wtf', 'omg', 'insane', 'crazy', 'bruh', 'yooo', 'sheesh', 'ayo', 'lmao', 'lmfao', 'jesus', 'holy', 'unbelievable', 'impossible', 'clutch']);
 const MEDIUM = new Set(['no', 'nah', 'what', 'bro', 'dude', 'yo', 'wait', 'why', 'stop', 'run', 'help', 'dead', 'died', 'dying', 'god', 'damn', 'hell', 'oh', 'wow', 'whoa', 'go', 'please', 'how', 'yes', 'yeah']);
-const SWEAR = /^(fuck|fucking|fucked|shit|bitch|ass|crap|damn|hell)/;
+// whole words where the start also begins innocent ones: "hello", "assume"
+const SWEAR = /^(fuck|shit|bitch|damn)|^(ass|asshole|crap|crappy|hell)$/;
 const GAMING = new Set(['cops', 'police', 'crash', 'crashed', 'killed', 'kill', 'shot', 'shoot', 'explode', 'exploded', 'chase', 'wanted', 'heist', 'boss', 'clutch', 'win', 'won', 'lost', 'lose', 'respawn', 'glitch', 'bug', 'lag']);
 const PHRASES: [RegExp, number][] = [
     [/\bno way\b/, 3],

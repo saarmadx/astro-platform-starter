@@ -66,6 +66,8 @@ Keep the black window open (minimised is fine) while you use the app. Close it t
 
 NEW FOR STREAM CLIPS
 --------------------
+- "Find new clips" keeps your earlier clips (with your edits). Click "Switch back
+  to them" on the project page to get them back.
 - Chat on screen: add your Twitch/YouTube chat replay on the project page, then
   Editor > Effects > "Chat on screen". The real messages pop up during the clip.
 - Instant replay "Right after the moment": the big moment again in slow-mo, then

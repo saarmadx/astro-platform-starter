@@ -1,6 +1,6 @@
 // One-click auto placement for the optional effects.
 import { keptSegments, segmentsOf } from './timeline';
-import type { AudioEvent, Clip, PipSettings, SfxKind, Span, Zoom } from './types';
+import type { AudioEvent, Clip, PipSettings, SfxKind, Zoom } from './types';
 
 const inside = (clip: Clip, t: number) => t > clip.start + 0.3 && t < clip.end - 0.2;
 

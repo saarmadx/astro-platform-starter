@@ -2,6 +2,7 @@ import { outputSize } from './geometry';
 import { captionSpot } from './layouts';
 import { censorText } from './censor';
 import { assFontScale, getTemplate, perLine, TITLE_FONT, DEFAULT_SPEAKER_COLORS, type CaptionTemplate } from './templates';
+import { replayLength, replayMidpoint } from './fx';
 import { keptSegments, toOutput, toOutputClamped } from './timeline';
 import type { Clip, StyleSettings, Word } from './types';
 
@@ -237,17 +238,45 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 // ---------- .srt export ----------
 
 function srtTime(t: number) {
-    const s = Math.max(0, t);
-    const h = Math.floor(s / 3600);
-    const m = Math.floor((s % 3600) / 60);
-    const sec = Math.floor(s % 60);
-    const ms = Math.round((s - Math.floor(s)) * 1000);
-    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')},${String(ms).padStart(3, '0')}`;
+    // from whole milliseconds, so 0.9996 s becomes 1,000 = "01,000" and never "00,1000"
+    const ms = Math.round(Math.max(0, t) * 1000);
+    const p = (n: number, len = 2) => String(n).padStart(len, '0');
+    return `${p(Math.floor(ms / 3600000))}:${p(Math.floor(ms / 60000) % 60)}:${p(Math.floor(ms / 1000) % 60)},${p(ms % 1000, 3)}`;
 }
 
+/** The captions as a file, timed like the exported video (shift = seconds of hook-first opening before the clip). */
 export function buildSrt(words: Word[], clip: Clip, style: StyleSettings, speakers?: { t: number; speaker: number }[], shift = 0): string {
     const groups = groupWords(displayWords(words, clip, style, speakers, true), perLine(style));
     const times = groupTimes(groups);
-    // shift: seconds of hook-first opening in front of the clip in the exported video
-    return groups.map((g, i) => `${i + 1}\n${srtTime(times[i].start + shift)} --> ${srtTime(times[i].end + shift)}\n${g.map((w) => w.text).join(' ')}\n`).join('\n');
+    const own = groups.map((g, i) => ({ ...times[i], text: g.map((w) => w.text).join(' ') }));
+    const lang = clip.translation ? style.captionLang ?? 'original' : 'original';
+    const segs = keptSegments(clip);
+    const translated = (lang === 'original' ? [] : clip.translation!.lines)
+        .map((l) => ({ start: toOutputClamped(clip, l.start, segs), end: toOutputClamped(clip, l.end, segs), text: l.text }))
+        .filter((l) => l.end - l.start >= 0.05);
+    let lines = lang === 'translated' ? translated : own;
+    if (lang === 'both') {
+        // the translation goes under the caption it belongs to (the one it overlaps most)
+        const under = own.map(() => [] as string[]);
+        const alone: typeof own = [];
+        for (const l of translated) {
+            let best = -1;
+            let most = 0;
+            own.forEach((o, i) => {
+                const both = Math.min(o.end, l.end) - Math.max(o.start, l.start);
+                if (both > most) [best, most] = [i, both];
+            });
+            if (best < 0) alone.push(l);
+            else under[best].push(l.text);
+        }
+        lines = [...own.map((o, i) => ({ ...o, text: [o.text, ...under[i]].join('\n') })), ...alone].sort((a, b) => a.start - b.start);
+    }
+    // an instant replay in the middle of the clip pushes everything after it back
+    const mid = replayMidpoint(clip);
+    const late = replayLength(clip);
+    const at = (t: number, end = false) => shift + t + (mid !== null && (end ? t > mid + 0.001 : t >= mid - 0.001) ? late : 0);
+    return lines
+        .flatMap((l) => (mid !== null && l.start < mid - 0.05 && l.end > mid + 0.05 ? [{ ...l, end: mid }, { ...l, start: mid }] : [l]))
+        .map((l, i) => `${i + 1}\n${srtTime(at(l.start))} --> ${srtTime(at(l.end, true))}\n${l.text}\n`)
+        .join('\n');
 }

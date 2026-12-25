@@ -302,6 +302,8 @@ export type RenderOptions = {
     music?: Project['music'];
     /** stream chat messages, shown on screen when the style asks for it */
     chat?: ChatMsg[];
+    /** give the video a (silent) sound track even if nothing makes a sound, so it can be joined with others */
+    needSound?: boolean;
     onProgress: (ratio: number) => void;
 };
 
@@ -749,8 +751,9 @@ function audioCommand(o: RenderOptions, input: string, out: string, sfxFiles: { 
         a = 'amain';
         if (style.censor === 'bleep') {
             const spans = bleepSpans(o.words.filter((w) => w.end > clip.start && w.start < clip.end))
-                .map((s) => ({ start: toOutput(clip, s.start, segs), end: toOutput(clip, Math.min(s.end, clip.end), segs) }))
-                .filter((s): s is { start: number; end: number } => s.start !== null && s.end !== null && s.end > s.start);
+                // a swear that is partly cut away still gets its bleep on the part you hear
+                .map((s) => ({ start: toOutputClamped(clip, s.start, segs), end: toOutputClamped(clip, s.end, segs) }))
+                .filter((s) => s.end - s.start > 0.02);
             if (spans.length) {
                 inputs.push('-f', 'lavfi', '-i', 'sine=frequency=1000:sample_rate=48000'); // note: sine plays at 1/8 volume by default
                 g.push(`[${a}]volume=volume=0:enable='${between(spans)}'[am]`);
@@ -762,7 +765,9 @@ function audioCommand(o: RenderOptions, input: string, out: string, sfxFiles: { 
         }
         if (tm.replay > 0 && clip.replay) {
             const r = clip.replay;
-            g.push(`[0:a]atrim=start=${f3(r.start - clip.start)}:end=${f3(r.end - clip.start)},asetpts=PTS-STARTPTS,atempo=${Math.max(0.5, Math.min(2, r.speed)).toFixed(3)},aresample=48000,aformat=channel_layouts=stereo[arep]`);
+            // read by itself: the replayed moment may start before the clip (after trimming it)
+            inputs.push('-ss', f3(r.start), '-t', f3(r.end - r.start), '-i', input);
+            g.push(`[${n++}:a]asetpts=PTS-STARTPTS,atempo=${Math.max(0.5, Math.min(2, r.speed)).toFixed(3)},aresample=48000,aformat=channel_layouts=stereo[arep]`);
             const mid = replayMidpoint(clip);
             if (mid === null) g.push(`[${a}][arep]concat=n=2:v=0:a=1[awr]`);
             else {
@@ -821,10 +826,13 @@ function audioCommand(o: RenderOptions, input: string, out: string, sfxFiles: { 
 // one render at a time, whoever asks (export queue, compilation...): renders share the engines
 // and the frame rate setting, so two at once would spoil each other
 let renderChain: Promise<unknown> = Promise.resolve();
-export function renderClip(o: RenderOptions): Promise<Blob> {
-    const run = renderChain.then(async () => (teaserLength(o.clip) && (await hasAudio(o.file)) ? renderWithTeaser(o) : renderClipNow(o)));
+function inTurn<T>(job: () => Promise<T>): Promise<T> {
+    const run = renderChain.then(job);
     renderChain = run.catch(() => undefined);
     return run;
+}
+export function renderClip(o: RenderOptions): Promise<Blob> {
+    return inTurn(async () => (teaserLength(o.clip) && (await hasAudio(o.file)) ? renderWithTeaser(o) : renderClipNow(o)));
 }
 
 /** The hook-first opening as a clip of its own: the peak moment, ending on a rewind flash and whoosh. */
@@ -860,7 +868,7 @@ async function renderWithTeaser(o: RenderOptions): Promise<Blob> {
     // no progress bar in the opening (it would fill up in two seconds)
     const teaser = await renderClipNow({ ...o, clip: teaserClip(o.clip, sound), style: { ...o.style, progressBar: false }, onProgress: (r) => report(r * share) });
     const main = await renderClipNow({ ...o, onProgress: (r) => report(share + r * (1 - share) * 0.97) });
-    const joined = await joinVideos([new Uint8Array(await teaser.arrayBuffer()), new Uint8Array(await main.arrayBuffer())]);
+    const joined = await joinVideosNow([new Uint8Array(await teaser.arrayBuffer()), new Uint8Array(await main.arrayBuffer())]);
     report(1);
     return joined;
 }
@@ -973,7 +981,7 @@ async function renderClipNow(o: RenderOptions): Promise<Blob> {
             musicPath = '/music.' + (o.music.name.split('.').pop() || 'mp3');
             await ff.writeFile(musicPath, new Uint8Array(await o.music.blob.arrayBuffer()));
         }
-        const withAudio = hasSource || sfx.length > 0 || !!musicPath;
+        const withAudio = hasSource || sfx.length > 0 || !!musicPath || !!o.needSound;
         if (withAudio) {
             const code = await ff.exec(audioCommand(o, input, '/audio.m4a', sfx, musicPath, hasSource));
             if (code !== 0) throw new Error('Could not process the sound. Try turning off the bleep, sound effects or music, then export again.');
@@ -1009,7 +1017,10 @@ async function renderClipNow(o: RenderOptions): Promise<Blob> {
 }
 
 /** Renders a title card (number + title) as a short video piece, for compilations. */
-export async function renderCard(png: Uint8Array, seconds: number, quality: Quality, withAudio: boolean): Promise<Uint8Array> {
+export function renderCard(png: Uint8Array, seconds: number, quality: Quality, withAudio: boolean): Promise<Uint8Array> {
+    return inTurn(() => renderCardNow(png, seconds, quality, withAudio));
+}
+async function renderCardNow(png: Uint8Array, seconds: number, quality: Quality, withAudio: boolean): Promise<Uint8Array> {
     const ff = await getFFmpeg();
     await ff.writeFile('/card.png', png);
     const code = await ff.exec([
@@ -1026,7 +1037,10 @@ export async function renderCard(png: Uint8Array, seconds: number, quality: Qual
 }
 
 /** Joins finished clips (and title cards) into one video without re-encoding. */
-export async function joinVideos(parts: Uint8Array[]): Promise<Blob> {
+export function joinVideos(parts: Uint8Array[]): Promise<Blob> {
+    return inTurn(() => joinVideosNow(parts));
+}
+async function joinVideosNow(parts: Uint8Array[]): Promise<Blob> {
     const ff = await getFFmpeg();
     const list: string[] = [];
     for (let i = 0; i < parts.length; i++) {

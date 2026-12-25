@@ -1,5 +1,6 @@
 // Free clip picking with no AI: builds clips around the biggest laughs and reactions.
 // The line just before a burst of laughter is usually the punchline.
+import { readNumber, readObjects, readTime } from './answers';
 import { findMoments } from './moments';
 import { MODE_LABEL, modesOf, takeInTurns } from './modes';
 import type { AudioEvent, Clip, ContentMode, Transcript } from './types';
@@ -37,35 +38,16 @@ function fits(mode: ContentMode, c: { start: number; end: number }, t: Transcrip
 
 /** Reads clips from an answer pasted back from a Claude chat. */
 export function parseChatAnswer(text: string, duration: number): Clip[] {
-    let raw = text.trim();
-    const fence = raw.match(/```(?:json)?\s*([\s\S]*?)```/);
-    if (fence) raw = fence[1];
-    const a = raw.indexOf('[');
-    const b = raw.lastIndexOf(']');
-    if (a < 0 || b <= a) throw new Error('No list of clips found. Copy Claude’s whole answer, including the [ and ] brackets.');
-    let data: unknown;
-    try {
-        data = JSON.parse(raw.slice(a, b + 1));
-    } catch {
+    const data = readObjects(text, (o) => readTime(o.start) !== null && readTime(o.end) !== null);
+    if (!data.length) {
+        if (!text.includes('{')) throw new Error('No list of clips found. Copy Claude’s whole answer, including the [ and ] brackets.');
         throw new Error('The answer could not be read. Ask Claude to “reply with only the JSON array”, then copy it again.');
     }
-    if (!Array.isArray(data)) throw new Error('Expected a list of clips.');
-    const num = (v: unknown, d: number) => (typeof v === 'number' && isFinite(v) ? v : d);
-    // times may come as numbers, "83.5", "1:23" or "1:02:03"
-    const time = (v: unknown): number | null => {
-        if (typeof v === 'number') return isFinite(v) ? v : null;
-        if (typeof v !== 'string') return null;
-        const t = v.trim().replace(/s$/i, '');
-        if (/^\d+(\.\d+)?$/.test(t)) return parseFloat(t);
-        const m = t.match(/^(?:(\d+):)?(\d{1,2}):(\d{1,2}(?:\.\d+)?)$/);
-        return m ? (+(m[1] ?? 0)) * 3600 + +m[2] * 60 + +m[3] : null;
-    };
     const clips = data
-        .filter((c): c is Record<string, any> => !!c && typeof c === 'object' && time(c.start) !== null && time(c.end) !== null)
-        .map((c): Record<string, any> => ({ ...c, start: time(c.start)!, end: time(c.end)! }))
+        .map((c): Record<string, any> => ({ ...c, start: readTime(c.start)!, end: readTime(c.end)! }))
         .map((c, i) => {
-            const score = Math.round(Math.max(0, Math.min(100, num(c.score, 60))));
-            const sub = c.subscores;
+            const score = Math.round(Math.max(0, Math.min(100, readNumber(c.score) ?? 60)));
+            const [hook, flow, value, shareability] = ['hook', 'flow', 'value', 'shareability'].map((k) => readNumber(c.subscores?.[k]));
             return {
                 id: `chat-${i}-${Math.round(c.start)}`,
                 title: String(c.title ?? `Clip ${i + 1}`),
@@ -75,7 +57,7 @@ export function parseChatAnswer(text: string, duration: number): Clip[] {
                 hook: String(c.hook ?? ''),
                 score,
                 // only the parts Claude really scored
-                subscores: sub && [sub.hook, sub.flow, sub.value, sub.shareability].every((v) => typeof v === 'number' && isFinite(v)) ? { hook: sub.hook, flow: sub.flow, value: sub.value, shareability: sub.shareability } : undefined,
+                subscores: hook !== null && flow !== null && value !== null && shareability !== null ? { hook, flow, value, shareability } : undefined,
                 reason: String(c.reason ?? ''),
                 description: String(c.description ?? ''),
                 hashtags: Array.isArray(c.hashtags) ? c.hashtags.map(String) : [],
