@@ -13,6 +13,7 @@ const seg = (id, start, end, layout) => ({ id, start, end, ...(layout ? { layout
     const { browser, page, errs, get, openProject } = await open([
         project('walk', V, words, [clip('a', 0, 13)], { ...base, style: { layout: 'fit' } }),
         project('parts', V, words, [clip('b', 1, 27, { segs: [seg('1', 1, 3), seg('2', 7, 9), seg('3', 15, 20), seg('4', 22, 27)] })], { ...base, style: { layout: 'fit' } }),
+        project('card', V, words, [clip('d', 7, 9)], { ...base, style: { layout: 'auto' } }),
         project('nobody', V, words, [clip('c', 29, 35)], { ...base, style: { layout: 'fit' } })
     ]);
     /** where the eyes should be in the finished picture (0..1), from the app's own window */
@@ -55,6 +56,10 @@ const seg = (id, start, end, layout) => ({ id, start, end, ...(layout ? { layout
         await save('follow_parts.mp4'); const v = await inVideo('follow_parts.mp4', [1, 3, 5, 7, 10, 12]); check('exported: he is there after every cut', v.filter(Boolean).length >= 5, JSON.stringify(v));
         await page.click('.ed-tab:has-text("Layout")'); await page.click('button:has-text("Click the face myself")'); const b = await page.locator('.ed-stage canvas').boundingBox(); await page.mouse.click(b.x + b.width / 2, b.y + b.height * 0.45); await page.waitForTimeout(300);
         check('clicking the face pins the camera there', (await get('parts')).clips[0].trackKind === 'hand'); await page.keyboard.press('Control+z'); check('and Undo takes it back', (await get('parts')).clips[0].trackKind === 'face');
+    });
+    await step('exported without opening the editor', async () => {
+        await home(); await openProject('Project card', V); const d = page.waitForEvent('download', { timeout: 60000 }); await page.locator('[data-export-one]').first().click(); await (await d).saveAs(`${S}/follow_card.mp4`);
+        const v = await inVideo('follow_card.mp4', [0.3, 1, 1.7]); check('exporting straight from the list follows him too', v.every((q) => q && Math.abs(q[0] - 0.5) < 0.2), JSON.stringify(v)); // he stands far right in the video
     });
     await step('nobody there', async () => {
         await home(); await edit('Project nobody'); await page.locator('button:has-text("Follow face")').first().click(); const say = await found(); check('without a face it follows the movement, and says so', /movement/.test(say), say);
