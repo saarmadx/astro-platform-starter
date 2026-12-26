@@ -7,7 +7,7 @@ Turn long videos (podcasts, interviews, talks, streams) into short vertical clip
 - **Upload** a long video. It stays in the browser; only the audio is sent off for transcription.
 - **Transcription** with word timings (OpenAI Whisper, via `/api/transcribe`).
 - **AI clip finder** (Claude, via `/api/highlights`): picks the best moments, scores each 0–100 with a hook / flow / value / shareability breakdown, and suggests a title, description, hashtags, keywords and emoji.
-- **Follow the speaker**: MediaPipe face detection builds a smooth crop path so vertical clips keep the speaker in frame. Manual framing and "fit + blur" are also available.
+- **Follow the eyes and mouth**: face detection (whole frame and close-up pieces, so small facecams and characters work too) builds a smooth camera path, sideways and up/down. Manual framing and "fit + blur" are also available.
 - **18 caption templates** with word-by-word highlighting, keyword emphasis, auto emoji and top / middle / bottom placement.
 - **Timeline editor**: video track with thumbnails and trim handles, split / delete / restore, captions track (click to edit), effects track (draggable zooms, hook title, freeze), audio waveform with bleeps, keyboard shortcuts and undo.
 - **Effects**: 11 layouts (facecam above, below, beside or as a bubble; big reaction; whole game; square; close-up; auto facecam detection), punch-in zooms (auto on laughs), hook title, remove silences, freeze-frame ending, progress bar, animated emoji, swear filter with bleep, speaker colours.
@@ -51,7 +51,7 @@ On Netlify, add the same variables under **Site configuration → Environment va
 - `src/lib/video.ts`: ffmpeg.wasm audio extraction and clip rendering (crop path, captions, emoji, logo)
 - `src/lib/captions.ts` + `templates.ts`: caption templates, `.ass` and `.srt` builders
 - `src/lib/draw.ts`: canvas preview that matches the export
-- `src/lib/faces.ts`: speaker tracking with MediaPipe
+- `src/lib/faces.ts`, `follow.ts`: finding faces with MediaPipe, and following one through a clip
 - `src/lib/store.ts`: saved projects and brand kit
 - `src/pages/api/transcribe.ts`, `src/pages/api/highlights.ts`: server routes
 - `scripts/copy-ffmpeg.mjs`: copies the ffmpeg and MediaPipe runtimes into `public/` before `dev` and `build`
@@ -59,7 +59,7 @@ On Netlify, add the same variables under **Site configuration → Environment va
 ## Limits and ideas for later
 
 - Rendering runs on the viewer's device, so it is slower than a server (about 1–2 minutes per clip).
-- Speaker tracking follows the largest face; with several people on screen it may not pick the one talking.
+- The follow layout stays on the clearest, biggest face; with several people on screen it may not pick the one talking (click the face to choose).
 - No YouTube-link import: downloading from YouTube breaks YouTube's terms. Upload files you own or have permission to use.
 - Next steps could include user accounts, AI B-roll and direct posting to social platforms.
 

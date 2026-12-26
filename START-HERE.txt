@@ -79,6 +79,9 @@ NEW FOR STREAM CLIPS
   the clip carries on (Editor > Effects > Instant replay > When).
 - WASTED / BUSTED screens: with Gaming or Rage picked, Ocean Flow looks through the
   picture for GTA's death/arrest screens and makes clips of them too.
+- Follow the eyes and mouth: Editor > Layout > "Follow face". The camera finds
+  the eyes and mouth by itself (also on a character) and stays on them. Pick
+  Wide, Medium or Close. If it picks the wrong thing: "Click the face myself".
 - Follow the action: Editor > Layout > "Follow the action" makes the gameplay
   slide to where things move (cars, chases) instead of staying put.
 - Hook-first opening, Make it a series (Part 1/2), caption size and position,

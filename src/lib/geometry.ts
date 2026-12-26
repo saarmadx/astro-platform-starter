@@ -56,19 +56,28 @@ export function frameWindow(clip: Clip, style: StyleSettings, vw: number, vh: nu
     const part = clip.trackFor.reduce((best, s) => (away(s) < away(best) ? s : best));
     const face = faceSize(clip.track, part) ?? faceSize(clip.track);
     // a clicked point has no size
-    const z = Math.min(near.max, Math.max(1, face ? (near.face * cw) / (face * vw) : near.max * 0.75));
+    let z = face ? (near.face * cw) / (face * vw) : near.max * 0.75;
+    // a face at the bottom of the frame (a facecam in the corner): closer, so it comes above the captions
+    const low = faceLow(clip.track, part);
+    if (low !== undefined && low < 1) z = Math.max(z, Math.min((0.42 * ch) / ((1 - low) * vh), face ? (0.75 * cw) / (face * vw) : Infinity));
+    z = Math.min(near.max, Math.max(1, z));
     return { cw: cw / z, ch: ch / z };
 }
 
-const sizes = new WeakMap<TrackPoint[], Map<string, number | undefined>>();
+/** How low in the frame the face usually is in a part (0..1). */
+const faceLow = (track: TrackPoint[], part: [number, number]) => measured(track, 'y', part, 0.5);
 /** How wide the face is in a part: from the bigger ones, so the camera never gets too close. */
-function faceSize(track: TrackPoint[], part?: [number, number]): number | undefined {
+const faceSize = (track: TrackPoint[], part?: [number, number]) => measured(track, 's', part, 0.75);
+
+const sizes = new WeakMap<TrackPoint[], Map<string, number | undefined>>();
+/** The middle (or higher: `rank`) value of a part of the track, remembered. */
+function measured(track: TrackPoint[], what: 's' | 'y', part: [number, number] | undefined, rank: number): number | undefined {
     const known = sizes.get(track) ?? new Map<string, number | undefined>();
     sizes.set(track, known);
-    const key = part?.join() ?? '';
+    const key = `${what}${part?.join() ?? ''}`;
     if (!known.has(key)) {
-        const all = track.flatMap((p) => (p.s && (!part || (p.t >= part[0] - 0.01 && p.t <= part[1] + 0.01)) ? [p.s] : [])).sort((a, b) => a - b);
-        known.set(key, all[Math.floor(all.length * 0.75)]);
+        const all = track.flatMap((p) => (p[what] && (!part || (p.t >= part[0] - 0.01 && p.t <= part[1] + 0.01)) ? [p[what]!] : [])).sort((a, b) => a - b);
+        known.set(key, all[Math.floor(all.length * rank)]);
     }
     return known.get(key);
 }
