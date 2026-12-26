@@ -41,14 +41,14 @@ const probe = (f) => +require('child_process').execSync(`ffprobe -v error -show_
   const tz = p.clips[0].teaser;
   check('opening picked around the laugh (27-30 s)', tz && tz.start >= 25.5 && tz.start <= 28.5 && tz.end - tz.start > 1.2 && tz.end - tz.start <= 2.25, tz ? `${tz.start.toFixed(2)}-${tz.end.toFixed(2)}` : 'none');
   // preview: play from the start -> jumps to the opening, then back to the start
-  await page.evaluate(() => { const v = document.querySelector('video'); v.pause(); v.currentTime = 0; }); await page.waitForTimeout(600);
+  await page.evaluate(() => { const v = document.querySelector('video[data-active]'); v.pause(); v.currentTime = 0; }); await page.waitForTimeout(600);
   await page.click('.ed-bigplay'); await page.waitForTimeout(700);
-  const t1 = await page.evaluate(() => document.querySelector('video').currentTime);
+  const t1 = await page.evaluate(() => document.querySelector('video[data-active]').currentTime);
   check('preview plays the opening first', t1 >= tz.start - 0.1 && t1 <= tz.end + 0.2, t1.toFixed(2));
   await page.waitForTimeout(2600);
-  const t2 = await page.evaluate(() => document.querySelector('video').currentTime);
+  const t2 = await page.evaluate(() => document.querySelector('video[data-active]').currentTime);
   check('then the clip from the start', t2 < 3, t2.toFixed(2));
-  await page.evaluate(() => document.querySelector('video').pause());
+  await page.evaluate(() => document.querySelector('video[data-active]').pause());
   await exportNow('hs_hook.mp4');
   const len = probe(`${S}/hs_hook.mp4`); const tl = tz.end - tz.start;
   check('export = opening + clip', Math.abs(len - (40 + tl)) < 0.4, `${len.toFixed(2)}s vs ${(40 + tl).toFixed(2)}s`);

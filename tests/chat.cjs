@@ -46,7 +46,7 @@ print(round(n/t,3))"`).toString();
   const c = p.clips[0];
   const t = Math.min(c.end - 1, 28.5);
   await page.addStyleTag({ content: '.ed-bigplay{display:none!important}' });
-  await page.evaluate((t) => { const v = document.querySelector('video'); v.pause(); v.currentTime = t; }, t); await page.waitForTimeout(900);
+  await page.evaluate((t) => { const v = document.querySelector('video[data-active]'); v.pause(); v.currentTime = t; }, t); await page.waitForTimeout(900);
   await page.locator('.ed-frame canvas').screenshot({ path: `${S}/chat_prev.png` });
   await page.click('.ed-export'); await page.waitForTimeout(300);
   await page.locator('button:has-text("720p")').first().click();

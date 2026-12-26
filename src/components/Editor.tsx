@@ -228,7 +228,7 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
                         for (const fx of allSfx(s.clip)) if (fx.t > prev && fx.t <= v.currentTime) playSfx(fx.kind, s.style.sfxVolume ?? 0.8).catch(() => {});
                     }
                 }
-                if (freezeRef.current === null) players.current.prepare(nextJump(s.clip, v.currentTime, { teaser: teaserRef.current, replaying: replayRef.current, replayDone: midDoneRef.current }));
+                if (freezeRef.current === null) players.current.prepare(nextJump(s.clip, v.currentTime, { waiting: v.paused, teaser: teaserRef.current, replaying: replayRef.current, replayDone: midDoneRef.current }));
                 lastTimeRef.current = v.currentTime;
                 // bleep in the preview too: mute the swear and play a beep, like the export
                 const bleeping = !v.paused && !replayRef.current && s.bleeps.some((b) => v!.currentTime >= b.start && v!.currentTime < b.end);
@@ -318,7 +318,8 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
     }, [clip?.id]);
 
     useEffect(() => {
-        const v = videoRef.current;
+        players.current.attach(playerA.current, playerB.current);
+        const v = (videoRef.current = players.current.active);
         if (v && clip) v.currentTime = clip.start;
         setSelection(null);
         history.current = [];
@@ -520,14 +521,14 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
         if (v) v.currentTime = Math.max(0, Math.min(project.duration, t));
     }
     function togglePlay() {
-        const v = videoRef.current;
+        let v = videoRef.current;
         if (!v) return;
         if (v.paused) {
             if (v.currentTime >= clip.end - 0.02 || v.currentTime < clip.start) v.currentTime = clip.start;
             // from the very start: the hook-first opening plays first, like in the export
             if (clip.teaser && teaserLength(clip) && v.currentTime <= clip.start + 0.05 && !teaserRef.current) {
                 teaserRef.current = true;
-                v.currentTime = clip.teaser.start;
+                v = videoRef.current = players.current.jump(clip.teaser.start);
             }
             v.play().catch(() => {});
         } else v.pause();
@@ -1523,7 +1524,7 @@ function ThumbnailMaker({ video, clip, style, events, onSeek }: { video: HTMLVid
     useEffect(() => {
         const draw = () => {
             const c = canvasRef.current;
-            if (!c || !video) return;
+            if (!c || !video || video.readyState < 2) return; // still jumping: keep the picture that is there
             const ctx = c.getContext('2d')!;
             if (format === '9:16') drawVideoLayer(ctx, video, video.currentTime, clip, { ...style, aspect: '9:16' as Aspect });
             else {

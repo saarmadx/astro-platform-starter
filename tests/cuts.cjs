@@ -33,13 +33,19 @@ const watch = (page, ms, sel = 'canvas') => page.evaluate(({ ms, sel }) => new P
     const { browser, page, errs, openProject } = await open(ps);
     const edit = async (n) => { await page.locator('button:has-text("Edit"):visible').nth(n).click(); await page.waitForSelector('.ed-stage canvas'); await page.waitForTimeout(2500); };
     const playing = () => page.evaluate(() => { const v = [...document.querySelectorAll('video')].filter((v) => !v.paused); return { n: v.length, t: v[0]?.currentTime }; });
+    await step('opening a clip', async () => {
+        await openProject('Project plain', V); await edit(1);
+        const all = await page.evaluate(() => [...document.querySelectorAll('video')].map((v) => +v.currentTime.toFixed(2)));
+        check('a clip opens at its own start, not at the start of the video', all.length === 2 && all.every((t) => Math.abs(t - 30) < 0.1), `${all}`);
+        await page.goto('http://localhost:4321/studio'); await page.waitForSelector('text=Turn one long video');
+    });
     await step('plays over cuts', async () => {
         await openProject('Project plain', V); await edit(0);
         await page.click('.ed-bigplay'); const r = await watch(page, OUT * 1000 - 800);
         check('no black at any cut', r.black === 0 && r.frames > 60, JSON.stringify(r));
         check('and no long freeze at a cut', r.still < 700, `${r.still} ms`);
         const p = await playing(); check('one player at a time, near the end of the clip', p.n === 1 && p.t > 45, JSON.stringify(p));
-        await page.waitForTimeout(1500); const q = await playing(); check('starts over at the end', q.n === 1 && q.t < 12, JSON.stringify(q));
+        let q = p; for (let i = 0; i < 40 && !(q.t < 12); i++) { await page.waitForTimeout(100); q = await playing(); } check('starts over at the end', q.n === 1 && q.t < 12, JSON.stringify(q));
         await page.locator('.ed-stage canvas').click(); await page.waitForTimeout(400); check('pause pauses it all', (await playing()).n === 0 && await page.locator('.ed-bigplay').count() === 1);
     });
     await step('jumping around while paused', async () => {

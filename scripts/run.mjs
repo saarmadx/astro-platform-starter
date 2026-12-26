@@ -61,13 +61,15 @@ setInterval(async () => {
 
 // frozen: it runs but hasn't answered for a while
 let silent = 0;
+let answered = false; // a slow PC may need minutes for the first start: that isn't frozen
 setInterval(async () => {
     if (!child) return void (silent = 0);
     try {
         await fetch(`http://localhost:${PORT}/app/manifest.webmanifest`, { signal: AbortSignal.timeout(15_000) });
         silent = 0;
+        answered = true;
     } catch {
-        if (++silent >= 5) {
+        if (++silent >= (answered ? 5 : 30)) {
             silent = 0;
             stop('frozen');
         }
@@ -78,6 +80,8 @@ let quick = 0;
 while (!leaving) {
     const t0 = Date.now();
     why = '';
+    answered = false;
+    version = stamp('package.json');
     const said = await runOnce();
     if (leaving) break;
     if (why === 'new version') {

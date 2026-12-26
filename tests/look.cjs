@@ -29,7 +29,7 @@ const getP = (page) => page.evaluate(() => new Promise((res) => { const o = inde
     await setRange('Caption size', scale); await setRange('Move captions up or down', off); await page.waitForTimeout(400);
     const p = await getP(page);
     check(`${name}: saved`, Math.abs((p.style.captionScale ?? 1) - scale) < 1e-6 && Math.abs((p.style.captionOffset ?? 0) - off) < 1e-6);
-    await page.evaluate(() => { const v = document.querySelector('video'); v.pause(); v.currentTime = 5; }); await page.waitForTimeout(900);
+    await page.evaluate(() => { const v = document.querySelector('video[data-active]'); v.pause(); v.currentTime = 5; }); await page.waitForTimeout(900);
     await page.locator('.ed-frame canvas').screenshot({ path: `${S}/lk_${name}_prev.png` });
     await page.click('.ed-export'); await page.waitForTimeout(300);
     await page.locator('button:has-text("720p")').first().click();

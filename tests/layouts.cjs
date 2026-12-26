@@ -48,7 +48,7 @@ const db = (page, fn, arg) => page.evaluate(([src, arg]) => new Promise((res) =>
     await page.waitForSelector('.tl-seg'); await page.waitForTimeout(1200);
     check('the timeline shows every part', (await page.locator('.tl-seg').count()) === USED.length);
     const seekShot = (t) => page.evaluate(async (t) => {
-        const v = document.querySelector('video'); v.pause();
+        const v = document.querySelector('video[data-active]'); v.pause();
         await new Promise((r) => { v.addEventListener('seeked', r, { once: true }); v.currentTime = t; });
         await new Promise((r) => setTimeout(r, 350));
         return document.querySelector('.ed-frame canvas').toDataURL('image/png');

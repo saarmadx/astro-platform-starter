@@ -43,14 +43,14 @@ const frame = (f, t, out) => execSync(`ffmpeg -loglevel error -y -ss ${t} -i "${
   await page.click('.ed-tab:has-text("Effects")'); await page.waitForTimeout(300);
   check('editor shows "Right after the moment" chosen', (await page.locator('button:has-text("Right after the moment")').getAttribute('class')).length > 0);
   // preview: play from 27.5 -> after 28.3 it jumps back to 25.5 slowed down
-  await page.evaluate(() => { const v = document.querySelector('video'); v.pause(); v.currentTime = 27.6; }); await page.waitForTimeout(500);
+  await page.evaluate(() => { const v = document.querySelector('video[data-active]'); v.pause(); v.currentTime = 27.6; }); await page.waitForTimeout(500);
   await page.click('.ed-bigplay'); await page.waitForTimeout(1500);
-  const pv = await page.evaluate(() => ({ t: document.querySelector('video').currentTime, rate: document.querySelector('video').playbackRate }));
+  const pv = await page.evaluate(() => ({ t: document.querySelector('video[data-active]').currentTime, rate: document.querySelector('video[data-active]').playbackRate }));
   check('preview plays the replay right after the moment', pv.t >= 25.4 && pv.t < 28.3 && Math.abs(pv.rate - 0.6) < 0.01, JSON.stringify(pv));
   await page.waitForTimeout(5200);
-  const pv2 = await page.evaluate(() => ({ t: document.querySelector('video').currentTime, rate: document.querySelector('video').playbackRate }));
+  const pv2 = await page.evaluate(() => ({ t: document.querySelector('video[data-active]').currentTime, rate: document.querySelector('video[data-active]').playbackRate }));
   check('then the clip continues after the moment', pv2.t > 28.3 && pv2.t < 33 && pv2.rate === 1, JSON.stringify(pv2));
-  await page.evaluate(() => document.querySelector('video').pause());
+  await page.evaluate(() => document.querySelector('video[data-active]').pause());
   await exportNow('mr_mid.mp4');
   const want = 40 + 2.8 / 0.6 + 1.5;
   const len = probe(`${S}/mr_mid.mp4`), alen = probe(`${S}/mr_mid.mp4`, 'a');

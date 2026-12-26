@@ -17,12 +17,21 @@ export class CutPlayer {
     /** the two <video> elements (null when the page lets go of them) */
     attach(first: HTMLVideoElement | null, second: HTMLVideoElement | null) {
         if (this.active === first || this.active === second) {
-            if (this.active) this.spare = this.active === first ? second : first;
-            if (this.active) return;
+            if (this.active) {
+                this.spare = this.active === first ? second : first;
+                return;
+            }
         }
         this.active = first;
         this.spare = second;
+        this.mark();
         this.readyFor = null;
+    }
+
+    /** shows on the page which of the two is playing (video[data-active]) */
+    private mark() {
+        this.active?.setAttribute('data-active', '');
+        this.spare?.removeAttribute('data-active');
     }
 
     /** get the waiting player to the next jump (null: there is none) */
@@ -60,6 +69,7 @@ export class CutPlayer {
         next.volume = v.volume;
         this.active = next;
         this.spare = v;
+        this.mark();
         this.readyFor = null;
         next.play().catch(() => {});
         v.pause();
@@ -85,11 +95,13 @@ export class CutPlayer {
 }
 
 /** Where playback jumps to next when it is at source time t (null: it doesn't, or it stops first). */
-export function nextJump(clip: Clip, t: number, now: { teaser?: boolean; replaying?: boolean; replayDone?: boolean } = {}): number | null {
+export function nextJump(clip: Clip, t: number, now: { waiting?: boolean; teaser?: boolean; replaying?: boolean; replayDone?: boolean } = {}): number | null {
     const r = clip.replay && clip.replay.end > clip.replay.start ? clip.replay : null;
     const middle = r?.at === 'moment' && replayMidpoint(clip) !== null;
     const atEnd = clip.freeze && clip.freeze.seconds > 0 ? null : clip.start;
     if (now.teaser) return clip.start;
+    // about to play from the start: the hook-first opening comes first
+    if (now.waiting && clip.teaser && clip.teaser.end > clip.teaser.start && t <= clip.start + 0.05) return clip.teaser.start;
     if (now.replaying && r) return middle ? r.end + 0.01 : atEnd;
     const segs = segmentsOf(clip);
     let cut: { from: number; to: number } | null = null;

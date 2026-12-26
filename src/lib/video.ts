@@ -1,6 +1,6 @@
 import { camBox, composition, replayZoom } from './layouts';
 import { FFmpeg, FFFSType } from '@ffmpeg/ffmpeg';
-import { appFetch } from './appServer';
+import { appFetch, appUp } from './appServer';
 import { bleepSpans } from './censor';
 import { buildAss, captionSize, captionY, displayWords, emojiEvents, groupWords } from './captions';
 import { drawFreezeText, drawHookTitleText, drawReplayBadge, drawSticker, emojiPng, pipBox, pipMaskPngs, textOverlayPng, WATERMARK_CYCLE, WATERMARK_SECONDS, watermarkMargins, watermarkPng, zoomTarget } from './draw';
@@ -49,9 +49,15 @@ export function parallelism(): number {
 let engineFiles: Promise<{ worker?: string; core: string; wasm: string; fonts: [string, Uint8Array][] }> | null = null;
 function loadEngineFiles() {
     const get = async (url: string) => {
-        const res = await appFetch(url);
-        if (!res.ok) throw new Error(`A part of Ocean Flow is missing (${url}). Close it, open start-windows.bat again, then try once more.`);
-        return res.arrayBuffer();
+        for (let attempt = 0; ; attempt++) {
+            const res = await appFetch(url);
+            if (!res.ok) throw new Error(`A part of Ocean Flow is missing (${url}). Close it, open start-windows.bat again, then try once more.`);
+            try {
+                return await res.arrayBuffer();
+            } catch (e) {
+                if (attempt >= 2) throw e; // the app stopped halfway through the file: get it again
+            }
+        }
     };
     const blobUrl = async (url: string, type: string) => URL.createObjectURL(new Blob([await get(url)], { type }));
     engineFiles ??= (async () => ({
@@ -123,7 +129,10 @@ async function startEngine(ff: FFmpeg, index: number): Promise<FFmpeg> {
 function engineAt(i: number): Engine {
     let e = pool[i];
     if (!e) {
-        const ff = loadEngineFiles().then(() => createEngine(i)); // the files may have to wait for the app; the start itself may not
+        const ff = loadEngineFiles().then(async (files) => {
+            if (!files.worker) await appUp();
+            return createEngine(i);
+        }); // the files may have to wait for the app; the start itself may not
         const engine: Engine = { ff, mounted: null, progress: 0, expected: 0, uses: 0, active: 0, heard: 0 };
         e = engine;
         pool[i] = e;
