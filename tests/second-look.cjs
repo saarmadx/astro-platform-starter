@@ -130,6 +130,8 @@ const fakes = () => {
             const t = await a.recaptionRanges(document.querySelector('#f2').files[0], { language: 'en', words: [], segments: [] }, [{ start: 0, end: 10 }], 'english', () => {}, undefined, 'best').catch((e) => e.message);
             window.__asr = was; return { n: t.words?.length ?? t, models: window.__heard };
         });
+        const redo = await ask(async () => { const a = await import('/src/lib/api.ts'); window.__heard = []; const e = await a.recaptionRanges(document.querySelector('#f2').files[0], { language: 'en', words: [], segments: [] }, [{ start: 0, end: 10 }], 'english', () => {}, () => true).then(() => 'went on', (x) => x.message); return `${e}, ${window.__heard.length} heard`; });
+        check('and stops redoing its captions', redo === 'cancelled, 0 heard', redo);
         check('Best that can’t run becomes Accurate when redoing clips', best.n === 2 && best.models.length === 2 && best.models[0] !== best.models[1], JSON.stringify(best));
     });
 

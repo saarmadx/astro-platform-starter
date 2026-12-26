@@ -658,12 +658,13 @@ export default function Studio() {
         if (!p || !vid) return false;
         setErrors((e) => ({ ...e, [id]: '' }));
         setStep(id, 'Redoing captions', 0.02);
+        const gone = () => !projectsRef.current.some((x) => x.id === id); // deleted meanwhile: stop (and stop paying)
         try {
             const engine = { asr: p.options.asr ?? 'local', language: p.options.language ?? 'english', quality: (p.options.asr ?? 'local') === 'local' ? ('accurate' as const) : p.options.asrQuality ?? 'fast' };
             const transcript =
                 scope !== 'all' && p.transcript && p.clips.length
-                    ? await recaptionRanges(vid.file, p.transcript, clipRanges(p.clips, p.duration), engine.language, (label, r) => setStep(id, label, r), undefined, scope === 'clips-best' && engine.asr === 'local' ? 'best' : 'accurate')
-                    : await transcribeVideo(vid.file, p.duration, accessCode, (label, r) => setStep(id, label, r), engine);
+                    ? await recaptionRanges(vid.file, p.transcript, clipRanges(p.clips, p.duration), engine.language, (label, r) => setStep(id, label, r), gone, scope === 'clips-best' && engine.asr === 'local' ? 'best' : 'accurate')
+                    : await transcribeVideo(vid.file, p.duration, accessCode, (label, r) => setStep(id, label, r), engine, undefined, undefined, gone);
             if (transcript.words.length === 0) throw new Error('No speech was found. Check that the video language is set correctly.');
             patch(id, (cur) => {
                 // captions fixed or moved while this was running stay as you made them
@@ -673,6 +674,7 @@ export default function Studio() {
             });
             return true;
         } catch (e) {
+            if (gone()) return false;
             const msg = e instanceof Error ? e.message : String(e);
             setErrors((er) => ({ ...er, [id]: isConnectionError(msg) ? CONNECTION_HELP.replace('“Try again”', '“Redo captions”') : `Redoing captions failed: ${msg}` }));
             return false;
