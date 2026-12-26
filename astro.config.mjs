@@ -16,8 +16,10 @@ export default defineConfig({
     devToolbar: { enabled: false },
     vite: {
         // no live connection to the page: it would reload the page (and stop your work) when the PC wakes from sleep.
-        // Changing the code? Start with LIVE_RELOAD=1 to have it.
-        server: process.env.LIVE_RELOAD ? {} : { hmr: false, ws: false },
+        // It doesn't watch the files either: a locked or half-copied file can stop the app on Windows
+        // (scripts/run.mjs notices a new version instead). Changing the code? Start with LIVE_RELOAD=1.
+        // strictPort: the app window always looks at 4321, so never quietly move to another number.
+        server: process.env.LIVE_RELOAD ? {} : { hmr: false, ws: false, watch: null, strictPort: true },
         plugins: [tailwindcss()],
         // ffmpeg.wasm spins up its own web worker; pre-bundling breaks that in dev
         optimizeDeps: {

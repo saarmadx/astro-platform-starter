@@ -27,6 +27,8 @@ Mac:     open Terminal, type  cd  and a space, drag this folder into the window,
 The first start installs what it needs (a few minutes). Then Ocean Flow opens.
 If it doesn't, open Chrome or Edge and go to:  http://localhost:4321/studio
 Keep the black window open (minimised is fine) while you use the app. Close it to stop.
+If Ocean Flow ever stops by itself, that window starts it again. The reason is saved in
+ocean-flow-log.txt in this folder: if it keeps happening, send that file to Claude.
 
 
 3) MAKE CLIPS (all free)
@@ -106,7 +108,7 @@ IF SOMETHING GOES WRONG
   so the speech model can download. Check your connection and try again.
 - "Your Node.js is too old": install the newest one from https://nodejs.org over it.
 - 'npm' is not recognized: Node.js isn't installed yet; install it and restart.
-- Updating: unzip the new version over the old folder or into a new one, then
+- Updating: close the black window first. Unzip the new version over the old folder or into a new one, then
   double-click start-windows.bat. It installs anything new by itself.
 - Few clips from the laugh detector: nobody gets excited on the video; use
   "With Claude chat" instead.

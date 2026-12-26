@@ -171,7 +171,7 @@ export async function recaptionRanges(
     quality: 'accurate' | 'best' = 'accurate'
 ): Promise<Transcript> {
     const name = quality === 'best' ? 'Best' : 'Accurate';
-    const pieces = await extractAudioRanges(file, ranges, (r) => onStatus('Extracting audio of the clips', r * 0.1));
+    const pieces = await extractAudioRanges(file, ranges, (r) => onStatus(`Extracting audio of the clips (${Math.min(ranges.length, Math.floor(r * ranges.length) + 1)} of ${ranges.length})`, r * 0.1));
     const fresh: Word[] = [];
     const total = ranges.reduce((a, r) => a + r.end - r.start, 0);
     let done = 0;

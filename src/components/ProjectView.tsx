@@ -10,6 +10,7 @@ import { bleepSpans } from '../lib/censor';
 import { parseChatAnswer } from '../lib/freepick';
 import { drawScene } from '../lib/draw';
 import { outputSize } from '../lib/geometry';
+import { CutPlayer, nextJump } from '../lib/cutPlayer';
 import { outputDuration, skipCut } from '../lib/timeline';
 import { joinVideos, renderCard, renderClip } from '../lib/video';
 import { chatSpikes, parseChat, keepMessages } from '../lib/chat';
@@ -512,7 +513,10 @@ function PastePanel({ project, onPaste }: { project: Project; onPaste: (answer: 
 /** Plays every clip back to back, like scrolling Shorts. */
 function ReelPreview({ project, clips, start = 0, video, brand, onClose, onOpen }: { project: Project; clips: Project['clips']; start?: number; video: LoadedVideo; brand: Brand; onClose: () => void; onOpen: (id: string) => void }) {
     const [i, setI] = useState(() => Math.min(start, Math.max(0, clips.length - 1)));
-    const vRef = useRef<HTMLVideoElement>(null);
+    const vRef = useRef<HTMLVideoElement | null>(null);
+    const playerA = useRef<HTMLVideoElement>(null);
+    const playerB = useRef<HTMLVideoElement>(null);
+    const players = useRef(new CutPlayer());
     const cRef = useRef<HTMLCanvasElement>(null);
     const logo = useMemo(() => {
         if (!brand.logo) return null;
@@ -529,21 +533,28 @@ function ReelPreview({ project, clips, start = 0, video, brand, onClose, onOpen 
     ref.current = { clip, groups, i, chat, bleeps };
 
     useEffect(() => {
-        const v = vRef.current;
-        if (!v) return;
-        v.currentTime = clip.start;
+        players.current.attach(playerA.current, playerB.current);
+        if (!players.current.active) return;
+        const v = (vRef.current = players.current.jump(clip.start));
         v.play().catch(() => {});
     }, [i]);
 
     useEffect(() => {
         let raf = 0;
         const loop = () => {
-            const v = vRef.current;
+            players.current.attach(playerA.current, playerB.current);
+            let v = (vRef.current = players.current.active);
             const c = cRef.current;
             const r = ref.current;
             if (v && c) {
                 const skip = skipCut(r.clip, v.currentTime);
-                if (skip !== v.currentTime) v.currentTime = skip;
+                if (skip - v.currentTime > 0.03) {
+                    if (v.paused) v.currentTime = skip;
+                    else v = vRef.current = players.current.jump(skip);
+                }
+                // the other player gets ready at the next cut, or at the start of the next clip
+                const cut = nextJump({ ...r.clip, replay: undefined, freeze: undefined }, v.currentTime);
+                players.current.prepare(cut === r.clip.start ? clips[(r.i + 1) % clips.length].start : cut);
                 if (v.currentTime >= r.clip.end) {
                     // next clip; after the last one, start the whole reel again instead of playing on into the raw video
                     if (r.i + 1 < clips.length) setI(r.i + 1);
@@ -551,9 +562,10 @@ function ReelPreview({ project, clips, start = 0, video, brand, onClose, onOpen 
                     else v.currentTime = r.clip.start;
                 }
                 // swears are silent here (the editor and the export play the beep)
-                const quiet = r.bleeps.some((b) => v.currentTime >= b.start && v.currentTime < b.end);
+                const quiet = r.bleeps.some((b) => v!.currentTime >= b.start && v!.currentTime < b.end);
                 if (quiet !== v.muted) v.muted = quiet;
-                drawScene(c.getContext('2d')!, v, v.currentTime, { clip: r.clip, style: project.style, brand, groups: r.groups, logo, chat: r.chat });
+                const pic = players.current.picture();
+                if (pic) drawScene(c.getContext('2d')!, pic, v.currentTime, { clip: r.clip, style: project.style, brand, groups: r.groups, logo, chat: r.chat });
             }
             raf = requestAnimationFrame(loop);
         };
@@ -585,7 +597,7 @@ function ReelPreview({ project, clips, start = 0, video, brand, onClose, onOpen 
                     <button className="btn-ghost" onClick={onClose}>Close</button>
                 </div>
             </div>
-            <video ref={vRef} src={video.url} playsInline className="pointer-events-none fixed top-0 left-0 size-px opacity-0" />
+            {[playerA, playerB].map((el, k) => <video key={k} ref={el} src={video.url} playsInline preload="auto" className="pointer-events-none fixed top-0 left-0 size-px opacity-0" />)}
         </div>
     );
 }

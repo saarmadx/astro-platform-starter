@@ -12,6 +12,7 @@ lane() {
     [ "$t" = reliability ] && args=("$W" 4321)
     [ "$t" = connection ] && args=("$(cd .. && pwd)" 4345)
     [ "$t" = server-gone ] && args=("$(cd .. && pwd)" 4346 "$W")
+    [ "$t" = keeps-going ] && args=("$(cd .. && pwd)" 4347 "$W")
     timeout 1500 node "$t.cjs" "${args[@]}" > "$W/log/$t.log" 2>&1
     bad=$(grep -E '^FAIL|CRASH|Error:' "$W/log/$t.log" | cut -c1-250)
     grep -q '^PASS' "$W/log/$t.log" || bad="$bad
@@ -22,6 +23,6 @@ $bad}"
 }
 if [ $# -gt 0 ]; then lane "$@"; else
   # two at a time: more would slow the videos down and make the timing checks unreliable
-  lane hookseries midreplay action layouts reliability connection fullcheck & lane captions finding eyecatch server-gone newui regress look gtaapp chat sizes pages timeline editor-tools & wait
+  lane hookseries midreplay action layouts reliability connection fullcheck cuts & lane captions finding eyecatch server-gone keeps-going newui regress look gtaapp chat sizes pages timeline editor-tools & wait
 fi
 echo "Pictures, videos and logs: $W"

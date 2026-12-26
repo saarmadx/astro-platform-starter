@@ -902,6 +902,10 @@ const Timeline = forwardRef<TimelineApi, Props>(function Timeline(p, ref) {
         water.addColorStop(0, '#9fe8ff');
         water.addColorStop(0.35, '#22b8ff');
         water.addColorStop(1, '#0c4f80');
+        // the clip's own quiet and loud: a shouty stream still shows waves instead of a full block
+        const heard = segs.flatMap((s) => db.slice(Math.floor(s.start / step), Math.ceil(s.end / step))).sort((a, b) => a - b);
+        const loud = Math.max(-30, heard[Math.floor(heard.length * 0.98)] ?? -10);
+        const quiet = Math.min(loud - 14, Math.max(-55, heard[Math.floor(heard.length * 0.05)] ?? -55) - 3);
         for (const r of segOut) {
             const x0 = X(r.start);
             const x1 = X(r.end) - 2;
@@ -913,8 +917,14 @@ const Timeline = forwardRef<TimelineApi, Props>(function Timeline(p, ref) {
                 const a = Math.floor((r.seg.start + (x - x0) / pps) / step);
                 const b = Math.max(a + 1, Math.floor((r.seg.start + (x + 2 - x0) / pps) / step));
                 let v = -90;
-                for (let i = a; i < b; i++) v = Math.max(v, db[i] ?? -90);
-                top.push([Math.min(x, to) - waveL, waveH - 2 - Math.max(0, Math.min(1, (v + 55) / 47)) * (waveH - 4)]);
+                if (step * pps > 4) {
+                    // zoomed in: glide from one measurement to the next
+                    const at = (r.seg.start + (x - x0) / pps) / step - 0.5;
+                    const i = Math.floor(at);
+                    const k = (1 - Math.cos((at - i) * Math.PI)) / 2;
+                    v = (db[Math.max(0, i)] ?? -90) * (1 - k) + (db[i + 1] ?? -90) * k;
+                } else for (let i = a; i < b; i++) v = Math.max(v, db[i] ?? -90);
+                top.push([Math.min(x, to) - waveL, waveH - 2 - Math.max(0, Math.min(1, (v - quiet) / (loud - quiet))) * (waveH - 4)]);
             }
             ctx.beginPath();
             ctx.moveTo(top[0][0], top[0][1]);

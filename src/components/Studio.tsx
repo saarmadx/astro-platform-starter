@@ -12,7 +12,7 @@ import { fixTranscript } from '../lib/vocab';
 import { scanPicture } from '../lib/eyecatch';
 import { analyseAction } from '../lib/action';
 import { hasFacecam, hasPosition } from '../lib/layouts';
-import { cancelTranscription, cleanWords } from '../lib/localAsr';
+import { cancelTranscription, cleanWords, prepareSpeech } from '../lib/localAsr';
 import { backupText, DEFAULT_BRAND, deleteProject, getProject, listProjects, loadBrand, markBackup, onOtherWindow, restoreSettings, saveBrand, saveProject, settingsDiffer, WINDOW_ID } from '../lib/store';
 import { forgetVideo, rememberVideo, reopenVideo, type Reopened } from '../lib/videoLinks';
 import { clearLeftovers, enqueueExport, leftoverExports, type SavedExport } from '../lib/exportQueue';
@@ -24,7 +24,7 @@ import Planner from './Planner';
 import Home, { type NewProjectInput } from './Home';
 import ProjectView, { saveBlob } from './ProjectView';
 import { ExportQueuePanel } from './ui';
-import { renderClip } from '../lib/video';
+import { prepareEngine, renderClip } from '../lib/video';
 
 export type View = { name: 'home' } | { name: 'brand' } | { name: 'planner' } | { name: 'project'; id: string } | { name: 'editor'; id: string; clipId: string };
 
@@ -70,6 +70,15 @@ export default function Studio() {
     // work is waiting because the app itself (the black window) isn’t running
     const [appGone, setAppGone] = useState(false);
     useEffect(() => onAppWaiting(setAppGone), []);
+    // get everything that comes from the app now, while it surely runs: later work goes on without it
+    useEffect(() => {
+        const t = setTimeout(() => {
+            prepareEngine();
+            prepareSpeech();
+            document.fonts.forEach((f) => void f.load().catch(() => {}));
+        }, 1500);
+        return () => clearTimeout(t);
+    }, []);
     const [brand, setBrandState] = useState<Brand>(DEFAULT_BRAND);
     const [accessCode, setAccessCodeState] = useState('');
     const projectsRef = useRef<Project[]>([]);

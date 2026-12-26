@@ -58,6 +58,16 @@ function getWorker(): Worker {
     return worker;
 }
 
+/** Loads the speech engine's own code ahead of time, while the app is surely running. */
+export function prepareSpeech() {
+    if (worker) return;
+    const w = getWorker();
+    const failed = () => {
+        if (worker === w && !pending.size) worker = null; // it is made again when it's needed
+    };
+    w.addEventListener('error', failed);
+}
+
 /** 16 kHz mono samples for Whisper. */
 export async function decode16k(blob: Blob): Promise<Float32Array> {
     const Ctx = window.OfflineAudioContext || (window as unknown as { webkitOfflineAudioContext: typeof OfflineAudioContext }).webkitOfflineAudioContext;

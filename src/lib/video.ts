@@ -1,6 +1,6 @@
 import { camBox, composition, replayZoom } from './layouts';
 import { FFmpeg, FFFSType } from '@ffmpeg/ffmpeg';
-import { appFetch, appUp } from './appServer';
+import { appFetch } from './appServer';
 import { bleepSpans } from './censor';
 import { buildAss, captionSize, captionY, displayWords, emojiEvents, groupWords } from './captions';
 import { drawFreezeText, drawHookTitleText, drawReplayBadge, drawSticker, emojiPng, pipBox, pipMaskPngs, textOverlayPng, WATERMARK_CYCLE, WATERMARK_SECONDS, watermarkMargins, watermarkPng, zoomTarget } from './draw';
@@ -28,6 +28,8 @@ type Engine = {
     /** jobs run so far, and jobs running now */
     uses: number;
     active: number;
+    /** when it last said something */
+    heard: number;
 };
 /** An engine that has run this many jobs is replaced by a fresh one before the next job.
  *  The video engine slowly wears out: after ~60 jobs in a row on a big video (e.g. reading the
@@ -44,7 +46,7 @@ export function parallelism(): number {
 }
 
 /** The engine's files, loaded once and kept, so a fresh engine halfway through a long video doesn't need them again. */
-let engineFiles: Promise<{ core: string; wasm: string; fonts: [string, Uint8Array][] }> | null = null;
+let engineFiles: Promise<{ worker?: string; core: string; wasm: string; fonts: [string, Uint8Array][] }> | null = null;
 function loadEngineFiles() {
     const get = async (url: string) => {
         const res = await appFetch(url);
@@ -53,6 +55,8 @@ function loadEngineFiles() {
     };
     const blobUrl = async (url: string, type: string) => URL.createObjectURL(new Blob([await get(url)], { type }));
     engineFiles ??= (async () => ({
+        // (missing while an older black window still runs: then the app's own copy is used)
+        worker: await blobUrl('/ffmpeg/worker.js', 'text/javascript').catch(() => undefined),
         core: await blobUrl('/ffmpeg/ffmpeg-core.js', 'text/javascript'),
         wasm: await blobUrl('/ffmpeg/ffmpeg-core.wasm', 'application/wasm'),
         fonts: await Promise.all(FONT_FILES.map(async (f): Promise<[string, Uint8Array]> => [f, new Uint8Array(await get(`/fonts/${f}`))]))
@@ -63,10 +67,37 @@ function loadEngineFiles() {
     return engineFiles;
 }
 
+/** Loads the engine's files ahead of time, so from then on video work doesn't need the black window at all. */
+export const prepareEngine = () => void loadEngineFiles().catch(() => {});
+
+/** The engine froze: it was stopped, and a fresh one can try again. */
+export const ENGINE_STUCK = 'The video engine stopped responding. Please try again.';
+/** An engine that is working reports about twice a second; this long without a word means it hangs. */
+const SILENCE_MS = 120_000;
+const TICK_MS = 5000;
+const START_MS = 60_000;
+
+/** A new engine. One that doesn't start (it never says why) is dropped and tried again. */
 async function createEngine(index: number): Promise<FFmpeg> {
-    const ff = new FFmpeg();
+    for (let attempt = 1; ; attempt++) {
+        const ff = new FFmpeg();
+        let timer = 0;
+        try {
+            const late = new Promise<never>((_, no) => (timer = window.setTimeout(() => no(new Error(ENGINE_STUCK)), START_MS)));
+            return await Promise.race([startEngine(ff, index), late]);
+        } catch (e) {
+            ff.terminate();
+            if (attempt >= 3 || (e as Error).message !== ENGINE_STUCK) throw e;
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+}
+
+async function startEngine(ff: FFmpeg, index: number): Promise<FFmpeg> {
     ff.on('progress', ({ progress }) => {
         const e = pool[index];
+        if (e) e.heard = Date.now();
         // ffmpeg's own number is relative to the whole source file, which is useless for a piece
         // of a long video; render jobs track their real progress from the log instead
         if (e && !e.expected) e.progress = Math.min(1, Math.max(0, progress));
@@ -74,6 +105,7 @@ async function createEngine(index: number): Promise<FFmpeg> {
     });
     ff.on('log', ({ message }) => {
         const e = pool[index];
+        if (e) e.heard = Date.now();
         const m = e?.expected ? message.match(/time=\s*(\d+):(\d+):(\d+(?:\.\d+)?)/) : null;
         if (e && m) {
             e.progress = Math.min(0.99, Math.max(0, (+m[1] * 3600 + +m[2] * 60 + +m[3]) / e.expected));
@@ -82,8 +114,7 @@ async function createEngine(index: number): Promise<FFmpeg> {
         if ((globalThis as { __clipsmithDebug?: boolean }).__clipsmithDebug) console.log(`[ffmpeg ${index}]`, message);
     });
     const files = await loadEngineFiles();
-    await appUp(); // the engine's worker comes from the app too
-    await ff.load({ coreURL: files.core, wasmURL: files.wasm });
+    await ff.load({ classWorkerURL: files.worker, coreURL: files.core, wasmURL: files.wasm });
     await ff.createDir('/fonts');
     for (const [f, data] of files.fonts) await ff.writeFile(`/fonts/${f}`, data.slice()); // a copy: the engine takes what it is given
     return ff;
@@ -92,8 +123,8 @@ async function createEngine(index: number): Promise<FFmpeg> {
 function engineAt(i: number): Engine {
     let e = pool[i];
     if (!e) {
-        const ff = createEngine(i);
-        const engine: Engine = { ff, mounted: null, progress: 0, expected: 0, uses: 0, active: 0 };
+        const ff = loadEngineFiles().then(() => createEngine(i)); // the files may have to wait for the app; the start itself may not
+        const engine: Engine = { ff, mounted: null, progress: 0, expected: 0, uses: 0, active: 0, heard: 0 };
         e = engine;
         pool[i] = e;
         ff.then((f) => {
@@ -101,9 +132,25 @@ function engineAt(i: number): Engine {
             const exec = f.exec.bind(f);
             f.exec = async (...a: Parameters<FFmpeg['exec']>) => {
                 engine.active++;
+                engine.heard = Date.now();
+                let hung = false;
+                let last = 0;
+                let quiet = 0; // counted in ticks, so a PC that was asleep isn't mistaken for a hang
+                const watch = setInterval(() => {
+                    quiet = engine.heard === last ? quiet + 1 : 0;
+                    last = engine.heard;
+                    if (quiet * TICK_MS < SILENCE_MS) return;
+                    hung = true;
+                    clearInterval(watch);
+                    if (pool[i] === engine) pool[i] = undefined; // the next job gets a fresh one
+                    f.terminate();
+                }, TICK_MS);
                 try {
                     return await exec(...a);
+                } catch (err) {
+                    throw hung ? new Error(ENGINE_STUCK) : err;
                 } finally {
+                    clearInterval(watch);
                     engine.active--;
                     engine.uses++;
                 }
@@ -153,6 +200,23 @@ export const CHUNK_SECONDS = 600;
  *  service gets a small MP3 to upload. */
 const audioCodec = (lossless: boolean) => (lossless ? ['-c:a', 'flac'] : ['-b:a', '32k']);
 
+/** One stretch of the video's sound. If the engine freezes, a fresh one tries once more. */
+async function audioPiece(file: File, start: number, seconds: number, lossless: boolean): Promise<Blob> {
+    for (let attempt = 1; ; attempt++) {
+        try {
+            const { ff, input } = await mountOn(0, file);
+            const out = `/piece.${lossless ? 'flac' : 'mp3'}`;
+            const code = await ff.exec(['-ss', String(start), '-t', String(seconds), '-i', input, '-vn', '-ac', '1', '-ar', '16000', ...audioCodec(lossless), '-y', out]);
+            if (code !== 0) throw await audioError(file);
+            const data = await ff.readFile(out);
+            await ff.deleteFile(out);
+            return new Blob([data as Uint8Array<ArrayBuffer>], { type: lossless ? 'audio/flac' : 'audio/mpeg' });
+        } catch (e) {
+            if (attempt >= 2 || (e as Error).message !== ENGINE_STUCK) throw e;
+        }
+    }
+}
+
 /** Extract small mono mp3 audio chunks for transcription (each `pad` seconds longer at both ends). */
 export async function extractAudioChunks(
     file: File,
@@ -165,16 +229,9 @@ export async function extractAudioChunks(
     const count = Math.max(1, Math.ceil(duration / chunkSeconds));
     const chunks: { offset: number; blob: Blob }[] = [];
     for (let i = 0; i < count; i++) {
-        const { ff, input } = await mountOn(0, file);
         const offset = Math.max(0, i * chunkSeconds - pad);
-        const len = chunkSeconds + pad + (i * chunkSeconds - offset);
         progressListener = () => onProgress((i + (pool[0]?.progress ?? 0)) / count);
-        const out = `/chunk_${i}.${lossless ? 'flac' : 'mp3'}`;
-        const code = await ff.exec(['-ss', String(offset), '-t', String(len), '-i', input, '-vn', '-ac', '1', '-ar', '16000', ...audioCodec(lossless), '-y', out]);
-        if (code !== 0) throw await audioError(file);
-        const data = await ff.readFile(out);
-        await ff.deleteFile(out);
-        chunks.push({ offset, blob: new Blob([data as Uint8Array<ArrayBuffer>], { type: lossless ? 'audio/flac' : 'audio/mpeg' }) });
+        chunks.push({ offset, blob: await audioPiece(file, offset, chunkSeconds + pad + (i * chunkSeconds - offset), lossless) });
     }
     progressListener = null;
     onProgress(1);
@@ -185,15 +242,9 @@ export async function extractAudioChunks(
 export async function extractAudioRanges(file: File, ranges: { start: number; end: number }[], onProgress: (ratio: number) => void): Promise<{ offset: number; blob: Blob }[]> {
     const out: { offset: number; blob: Blob }[] = [];
     for (let i = 0; i < ranges.length; i++) {
-        const { ff, input } = await mountOn(0, file);
         const r = ranges[i];
         onProgress(i / ranges.length);
-        const path = `/range_${i}.flac`;
-        const code = await ff.exec(['-ss', String(r.start), '-t', String(r.end - r.start), '-i', input, '-vn', '-ac', '1', '-ar', '16000', ...audioCodec(true), '-y', path]);
-        if (code !== 0) throw await audioError(file);
-        const data = await ff.readFile(path);
-        await ff.deleteFile(path);
-        out.push({ offset: r.start, blob: new Blob([data as Uint8Array<ArrayBuffer>], { type: 'audio/flac' }) });
+        out.push({ offset: r.start, blob: await audioPiece(file, r.start, r.end - r.start, true) });
     }
     onProgress(1);
     return out;

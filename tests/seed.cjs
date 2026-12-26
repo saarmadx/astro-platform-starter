@@ -2,6 +2,7 @@
 const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
+const URL_ = process.env.APP_URL || 'http://localhost:4321/studio';
 const STYLE = { template: 'punch', wordsPerLine: 3, position: 'bottom', aspect: '9:16', layout: 'fit', cropX: 0.5, highlight: '#ffd60a', keywordHighlight: false, emojis: false };
 /** words said one after another: "[t] text" lines, each word 0.35 s */
 const say = (lines) => lines.flatMap(([t, text]) => text.split(' ').map((w, i) => ({ text: w, start: +(t + i * 0.35).toFixed(2), end: +(t + i * 0.35 + 0.3).toFixed(2) })));
@@ -21,7 +22,7 @@ async function open(projects, { context = {}, local = {}, before } = {}) {
     if (before) await before(page);
     // the browser's own file window can't be used in a test: fall back to the normal file button
     await page.addInitScript(() => { delete window.showOpenFilePicker; });
-    await page.goto('http://localhost:4321/studio');
+    await page.goto(URL_);
     await page.waitForSelector('text=Turn one long video');
     await page.evaluate(({ projects, local }) => new Promise((res, rej) => {
         for (const [k, v] of Object.entries(local)) localStorage.setItem(k, typeof v === 'string' ? v : JSON.stringify(v));

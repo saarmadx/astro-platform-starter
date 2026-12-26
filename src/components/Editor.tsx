@@ -11,6 +11,7 @@ import { analyseAction } from '../lib/action';
 import { makeFaceZooms, withFaceZooms } from '../lib/facezoom';
 import { outputSize } from '../lib/geometry';
 import { DEFAULT_SPEAKER_COLORS, getTemplate, perLine, TEMPLATES, TITLE_FONT } from '../lib/templates';
+import { CutPlayer, nextJump } from '../lib/cutPlayer';
 import { ensureSegs, keptSegments, outputDuration, removeRanges, segmentsOf, silenceCuts, skipCut, splitIntoParts, toOutputClamped, toSource, withSegs, trimTo } from '../lib/timeline';
 import { titleIdeas } from '../lib/titles';
 import { fixPrompt, parseFixes, replacePhrase } from '../lib/fixwords';
@@ -97,7 +98,11 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
     const history = useRef<Step[]>([]);
     const [historyLen, setHistoryLen] = useState(0);
 
-    const videoRef = useRef<HTMLVideoElement>(null);
+    // two players of the same video, so cuts are seamless; videoRef is the one that plays
+    const videoRef = useRef<HTMLVideoElement | null>(null);
+    const playerA = useRef<HTMLVideoElement>(null);
+    const playerB = useRef<HTMLVideoElement>(null);
+    const players = useRef(new CutPlayer());
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const logoRef = useRef<HTMLImageElement | null>(null);
     const freezeRef = useRef<number | null>(null); // performance.now() when the freeze ending started
@@ -154,17 +159,22 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
     useEffect(() => {
         let raf = 0;
         const loop = () => {
-            const v = videoRef.current;
+            players.current.attach(playerA.current, playerB.current);
+            let v = (videoRef.current = players.current.active);
             const c = canvasRef.current;
             const s = sceneRef.current;
             if (v && c && s.clip) {
+                /** carry on playing somewhere else in the video, without a gap */
+                const jump = (to: number, rate = 1) => {
+                    v = videoRef.current = players.current.jump(to, rate);
+                };
                 let freezing: number | null = null;
                 const startFreezeOrLoop = () => {
                     if (s.clip.freeze && s.clip.freeze.seconds > 0) {
-                        v.pause();
+                        v!.pause();
                         freezeRef.current = performance.now();
                         freezing = 0;
-                    } else v.currentTime = s.clip.start;
+                    } else jump(s.clip.start);
                 };
                 if (freezeRef.current !== null) {
                     const fz = s.clip.freeze?.seconds ?? 0;
@@ -180,7 +190,7 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
                     if (!tz || v.currentTime >= tz.end || v.currentTime < tz.start - 0.5) {
                         teaserRef.current = false;
                         if (tz && !v.paused) {
-                            v.currentTime = s.clip.start;
+                            jump(s.clip.start);
                             flashRef.current = performance.now();
                             playSfx('whoosh', s.style.sfxVolume ?? 0.8).catch(() => {});
                         }
@@ -192,26 +202,24 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
                         replayRef.current = false;
                         v.playbackRate = 1;
                         // right after the moment: the clip carries on from where the moment ended
-                        if (r && r.at === 'moment' && replayMidpoint(s.clip) !== null && !v.paused) v.currentTime = r.end + 0.01;
+                        if (r && r.at === 'moment' && replayMidpoint(s.clip) !== null && !v.paused) jump(r.end + 0.01);
                         else if (!v.paused) startFreezeOrLoop();
                     }
                 } else if (!v.paused) {
                     const skip = skipCut(s.clip, v.currentTime);
-                    if (skip !== v.currentTime) v.currentTime = skip;
+                    if (skip - v.currentTime > 0.03) jump(skip);
                     const rm = s.clip.replay;
                     if (rm && rm.at === 'moment' && replayMidpoint(s.clip) !== null && !midDoneRef.current && v.currentTime >= rm.end - 0.02 && v.currentTime < rm.end + 0.6) {
                         // replay right after the moment
                         midDoneRef.current = true;
                         replayRef.current = true;
-                        v.currentTime = rm.start;
-                        v.playbackRate = rm.speed;
+                        jump(rm.start, rm.speed);
                     } else if (v.currentTime >= s.clip.end) {
                         const r = s.clip.replay;
                         midDoneRef.current = false;
                         if (r && r.end > r.start && (r.at !== 'moment' || replayMidpoint(s.clip) === null)) {
                             replayRef.current = true;
-                            v.currentTime = r.start;
-                            v.playbackRate = r.speed;
+                            jump(r.start, r.speed);
                         } else startFreezeOrLoop();
                     } else if (v.currentTime < s.clip.start - 0.5) v.currentTime = s.clip.start;
                     // sound effects the playhead just passed
@@ -220,9 +228,10 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
                         for (const fx of allSfx(s.clip)) if (fx.t > prev && fx.t <= v.currentTime) playSfx(fx.kind, s.style.sfxVolume ?? 0.8).catch(() => {});
                     }
                 }
+                if (freezeRef.current === null) players.current.prepare(nextJump(s.clip, v.currentTime, { teaser: teaserRef.current, replaying: replayRef.current, replayDone: midDoneRef.current }));
                 lastTimeRef.current = v.currentTime;
                 // bleep in the preview too: mute the swear and play a beep, like the export
-                const bleeping = !v.paused && !replayRef.current && s.bleeps.some((b) => v.currentTime >= b.start && v.currentTime < b.end);
+                const bleeping = !v.paused && !replayRef.current && s.bleeps.some((b) => v!.currentTime >= b.start && v!.currentTime < b.end);
                 if (bleeping !== v.muted) v.muted = bleeping;
                 try {
                     if (bleeping && !beepRef.current) {
@@ -248,12 +257,13 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
                     const active = !v.paused;
                     if (active && m.paused) m.play().catch(() => {});
                     if (!active && !m.paused) m.pause();
-                    const talking = s.music.duck && s.words.some((w) => v.currentTime >= w.start && v.currentTime < w.end + 0.3);
+                    const talking = s.music.duck && s.words.some((w) => v!.currentTime >= w.start && v!.currentTime < w.end + 0.3);
                     m.volume = Math.min(1, s.music.volume * (talking ? 0.3 : 1));
                 } else if (m && !m.paused) m.pause();
                 const ctx = c.getContext('2d');
-                if (ctx) {
-                    drawScene(ctx, v, v.currentTime, { clip: s.clip, style: s.style, brand: s.brand, groups: s.groups, logo: logoRef.current, freezing, replaying: replayRef.current, chat: s.chat });
+                const pic = players.current.picture(); // null while a new spot loads: the last picture stays instead of black
+                if (ctx && pic) {
+                    drawScene(ctx, pic, v.currentTime, { clip: s.clip, style: s.style, brand: s.brand, groups: s.groups, logo: logoRef.current, freezing, replaying: replayRef.current, chat: s.chat });
                     // the white rewind flash right after the hook-first opening
                     const fl = (performance.now() - flashRef.current) / 1000;
                     if (fl < 0.18) {
@@ -753,7 +763,9 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
                                 <span><Play size={26} fill="currentColor" /></span>
                             </button>
                         )}
-                        <video ref={videoRef} src={video?.url} playsInline preload="auto" className="pointer-events-none fixed top-0 left-0 size-px opacity-0" onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} />
+                        {[playerA, playerB].map((el, i) => (
+                            <video key={i} ref={el} src={video?.url} playsInline preload="auto" className="pointer-events-none fixed top-0 left-0 size-px opacity-0" onPlay={(e) => e.currentTarget === videoRef.current && setPlaying(true)} onPause={(e) => e.currentTarget === videoRef.current && setPlaying(false)} />
+                        ))}
                         {musicUrl && <audio ref={musicRef} src={musicUrl} loop preload="auto" />}
                     </div>
                     </div>
@@ -807,7 +819,7 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
                                         {style.censor === 'bleep' && (
                                             <p className="mt-1 text-xs text-muted">
                                                 {bleeps.length
-                                                    ? `${bleeps.length} bleep${bleeps.length > 1 ? 's' : ''} in this clip (red marks on the Audio track). You hear them in the preview and the export.`
+                                                    ? `${bleeps.length} bleep${bleeps.length > 1 ? 's' : ''} in this clip (marked red on the sound in the timeline). You hear them in the preview and the export.`
                                                     : 'No swear words in this clip’s captions. If one was misheard, click that caption on the timeline and type the real word: it gets bleeped automatically.'}
                                             </p>
                                         )}

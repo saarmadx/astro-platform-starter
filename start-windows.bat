@@ -60,5 +60,5 @@ echo  Starting Ocean Flow. It opens in its own window as soon as it is ready.
 echo  Keep this window open (you can minimise it) while you use the app. Close it to stop.
 echo.
 start "" /min cmd /c call "%~dp0scripts\open-app.bat"
-call npm run dev
+node "%~dp0scripts\run.mjs"
 pause
