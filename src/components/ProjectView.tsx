@@ -11,6 +11,8 @@ import { parseChatAnswer } from '../lib/freepick';
 import { drawScene } from '../lib/draw';
 import { outputSize } from '../lib/geometry';
 import { CutPlayer, nextJump } from '../lib/cutPlayer';
+import type { Followed } from '../lib/follow';
+import { useFollow } from '../lib/useFollow';
 import { outputDuration, skipCut } from '../lib/timeline';
 import { joinVideos, renderCard, renderClip } from '../lib/video';
 import { chatSpikes, parseChat, keepMessages } from '../lib/chat';
@@ -325,7 +327,7 @@ export default function ProjectView({ project, video, progress, error, brand, on
             )}
             {chatMsg && <p className="rounded-lg bg-sky-500/10 px-3 py-2 text-sm text-sky-100">{chatMsg}</p>}
             {compile && video && <CompilationMaker project={project} clips={clips} video={video} brand={brand} onClose={() => setCompile(false)} />}
-            {reel && video && <ReelPreview project={project} clips={clips} start={reelStart} video={video} brand={brand} onClose={() => setReel(false)} onOpen={onOpenClip} />}
+            {reel && video && <ReelPreview project={project} clips={clips} start={reelStart} video={video} brand={brand} onClose={() => setReel(false)} onOpen={onOpenClip} onFound={(id, found) => onChange({ ...project, clips: project.clips.map((c) => (c.id === id ? { ...c, ...found } : c)) })} />}
 
             {(error || batchError) && (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-red-500/15 px-3 py-2 text-sm text-red-200">
@@ -511,7 +513,7 @@ function PastePanel({ project, onPaste }: { project: Project; onPaste: (answer: 
 }
 
 /** Plays every clip back to back, like scrolling Shorts. */
-function ReelPreview({ project, clips, start = 0, video, brand, onClose, onOpen }: { project: Project; clips: Project['clips']; start?: number; video: LoadedVideo; brand: Brand; onClose: () => void; onOpen: (id: string) => void }) {
+function ReelPreview({ project, clips, start = 0, video, brand, onClose, onOpen, onFound }: { onFound: (clipId: string, found: Followed) => void; project: Project; clips: Project['clips']; start?: number; video: LoadedVideo; brand: Brand; onClose: () => void; onOpen: (id: string) => void }) {
     const [i, setI] = useState(() => Math.min(start, Math.max(0, clips.length - 1)));
     const vRef = useRef<HTMLVideoElement | null>(null);
     const playerA = useRef<HTMLVideoElement>(null);
@@ -525,6 +527,7 @@ function ReelPreview({ project, clips, start = 0, video, brand, onClose, onOpen 
         return img;
     }, [brand.logo]);
     const clip = clips[i];
+    useFollow(video.url, clip, project.style, onFound);
     const groups = useMemo(() => groupWords(displayWords(project.transcript?.words ?? [], clip, project.style, project.speakers, false), perLine(project.style)), [clip, project]);
     const size = outputSize(project.style.aspect, 540);
     const chat = useMemo(() => (project.style.chatOverlay?.on ? chatStates(clip, project.chat?.messages) : []), [clip, project]);

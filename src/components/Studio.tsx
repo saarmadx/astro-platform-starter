@@ -4,7 +4,8 @@ import { CONNECTION_HELP, isConnectionError, onAppWaiting } from '../lib/appServ
 import { projectEvents } from '../lib/audio';
 import { parseChatAnswer, pickByLaughs } from '../lib/freepick';
 import { chatSpikes, keepMessages, parseChat } from '../lib/chat';
-import { analyseClip, closeVideo, detectFacecam, openVideo } from '../lib/faces';
+import { clipThumb, closeVideo, detectFacecam, getLooseDetector, openVideo } from '../lib/faces';
+import { followClip, followSpans } from '../lib/follow';
 import { applyFx } from '../lib/presets';
 import { makeFaceZooms, withFaceZooms } from '../lib/facezoom';
 import { loadStylePrefs } from '../lib/stylePrefs';
@@ -76,6 +77,7 @@ export default function Studio() {
             prepareEngine();
             prepareSpeech();
             document.fonts.forEach((f) => void f.load().catch(() => {}));
+            getLooseDetector().catch(() => {});
         }, 1500);
         return () => clearTimeout(t);
     }, []);
@@ -395,22 +397,23 @@ export default function Studio() {
     async function reframe(project: Project, url: string) {
         const id = project.id;
         const ids = project.clips.map((c) => c.id);
-        // only "follow speaker" uses the face track; other layouts just need thumbnails (much faster)
+        // only the follow layout looks for the eyes and mouth; other layouts just need thumbnails (much faster)
         const needTrack = project.style.layout === 'auto';
         let video: HTMLVideoElement | null = null;
         try {
             video = await openVideo(url);
             for (let i = 0; i < ids.length; i++) {
-                setStep(id, `${needTrack ? 'Reframing' : 'Making thumbnails for'} clip ${i + 1} of ${ids.length}`, 0.7 + (0.3 * i) / ids.length);
+                setStep(id, `${needTrack ? 'Finding the eyes and mouth in' : 'Making thumbnails for'} clip ${i + 1} of ${ids.length}`, 0.7 + (0.3 * i) / ids.length);
                 const clip = projectsRef.current.find((x) => x.id === id)?.clips.find((c) => c.id === ids[i]);
                 if (!clip) continue;
                 try {
-                    const res = await analyseClip(url, clip.start, clip.end, project.style.aspect, { video, track: needTrack, budgetMs: 30000 });
+                    const thumb = await clipThumb(video, clip.start, clip.end);
                     // "Follow the action" (remembered from last time): where the action is in this clip
                     const style = projectsRef.current.find((x) => x.id === id)?.style ?? project.style;
+                    const found = followSpans(clip, style).length ? await followClip(video, clip, style, { budgetMs: 45000 }).catch(() => ({})) : {};
                     const actionTrack = style.followAction && hasPosition(style.layout) ? await analyseAction(video, clip, style).catch(() => undefined) : undefined;
                     // only the thumbnail and the face track are written, on top of any edits made meanwhile
-                    patch(id, (cur) => ({ ...cur, thumb: cur.thumb ?? res.thumb, clips: cur.clips.map((c) => (c.id === ids[i] ? { ...c, track: res.track ?? c.track, thumb: res.thumb, actionTrack: actionTrack ?? c.actionTrack } : c)) }));
+                    patch(id, (cur) => ({ ...cur, thumb: cur.thumb ?? thumb, clips: cur.clips.map((c) => (c.id === ids[i] ? { ...c, ...found, thumb, actionTrack: actionTrack ?? c.actionTrack } : c)) }));
                 } catch {
                     /* reframing is optional; keep the clip centred */
                 }

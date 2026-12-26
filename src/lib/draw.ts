@@ -3,7 +3,7 @@
 // video is built to match it.
 import { camBox, composition, hasCamSize, hasFacecam, replayZoom, type Panel } from './layouts';
 import { captionSize, captionY, displayText, emojiEvents, groupTimes, type DWord } from './captions';
-import { aspectRatio, coverBox, cropPath, cropWindow, easedScale, posAt, zoomBox, type Box } from './geometry';
+import { aspectRatio, coverBox, cropPath, easedScale, frameWindow, posAt, zoomBox, type Box } from './geometry';
 import { getTemplate, TITLE_FONT } from './templates';
 import { outputDuration, styleAt, toOutputClamped } from './timeline';
 import { allShakes, allZooms, PIP_DEFAULT } from './fx';
@@ -234,8 +234,10 @@ export function drawVideoLayer(ctx: CanvasRenderingContext2D, video: HTMLVideoEl
         return;
     }
 
-    const { cw, ch, y } = cropWindow(vw, vh, style.aspect);
-    const x = (vw - cw) * posAt(cropPath(clip, style, vw, vh), t);
+    const { cw, ch } = frameWindow(clip, style, vw, vh, t);
+    const path = cropPath(clip, style, vw, vh);
+    const x = (vw - cw) * posAt(path, t);
+    const y = (vh - ch) * posAt(path, t, 'y');
     drawRegion(ctx, video, x, y, cw, ch, 0, 0, W, H, zMain, px, py);
 
     if (style.layout === 'pip') {
@@ -304,8 +306,10 @@ export function sourcePointAt(clip: Clip, baseStyle: StyleSettings, t: number, v
         const b = pipBox(style, W, H);
         if (cx >= b.x && cx <= b.x + b.s && cy >= b.y && cy <= b.y + b.s) return clamp(back(zoomBox(coverBox({ x: fc.x * vw, y: fc.y * vh, w: fc.w * vw, h: fc.h * vh }, 1), zCam, px, py), b.x, b.y, b.s, b.s));
     }
-    const { cw, ch, y } = cropWindow(vw, vh, style.aspect);
-    const x = (vw - cw) * posAt(cropPath(clip, style, vw, vh), t);
+    const { cw, ch } = frameWindow(clip, style, vw, vh, t);
+    const path = cropPath(clip, style, vw, vh);
+    const x = (vw - cw) * posAt(path, t);
+    const y = (vh - ch) * posAt(path, t, 'y');
     return clamp(back(zoomBox(coverBox({ x, y, w: cw, h: ch }, W / H), zMain, px, py), 0, 0, W, H));
 }
 

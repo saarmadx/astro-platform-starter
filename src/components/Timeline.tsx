@@ -79,7 +79,7 @@ export const LAYOUTS: { id: Layout | 'default'; label: string; short: string }[]
     { id: 'default', label: 'Project default', short: 'Default' },
     { id: 'split', label: 'Facecam + gameplay', short: 'Facecam' },
     { id: 'pip', label: 'Gameplay + facecam bubble', short: 'PiP' },
-    { id: 'auto', label: 'Full screen, follow speaker', short: 'Full' },
+    { id: 'auto', label: 'Follow the eyes and mouth', short: 'Follow' },
     { id: 'manual', label: 'Full screen, fixed position', short: 'Fixed' },
     { id: 'fit', label: 'Whole frame + blur', short: 'Fit' },
     { id: 'below', label: 'Gameplay on top, facecam below', short: 'Cam below' },

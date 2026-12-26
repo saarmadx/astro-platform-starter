@@ -6,12 +6,14 @@ import { buildSrt, displayWords, groupWords, moveCaption, type DWord } from '../
 import { drawScene, drawVideoLayer, roundRect, sourcePointAt, stickerBox, wrap } from '../lib/draw';
 import { allSfx, autoReplay, autoSfx, autoShakes, autoTeaser, cutTimes, PIP_DEFAULT, replayLength, replayMidpoint, teaserAt, teaserLength } from '../lib/fx';
 import { playSfx, SFX_KINDS } from '../lib/sfx';
-import { analyseClip, closeVideo, detectFacecam, openVideo } from '../lib/faces';
+import { closeVideo, detectFacecam, openVideo } from '../lib/faces';
 import { analyseAction } from '../lib/action';
 import { makeFaceZooms, withFaceZooms } from '../lib/facezoom';
 import { outputSize } from '../lib/geometry';
 import { DEFAULT_SPEAKER_COLORS, getTemplate, perLine, TEMPLATES, TITLE_FONT } from '../lib/templates';
 import { CutPlayer, nextJump } from '../lib/cutPlayer';
+import { pinned } from '../lib/follow';
+import { useFollow } from '../lib/useFollow';
 import { ensureSegs, keptSegments, outputDuration, removeRanges, segmentsOf, silenceCuts, skipCut, splitIntoParts, toOutputClamped, toSource, withSegs, trimTo } from '../lib/timeline';
 import { titleIdeas } from '../lib/titles';
 import { fixPrompt, parseFixes, replacePhrase } from '../lib/fixwords';
@@ -83,7 +85,8 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
     // face zoom on awkward silences: busy while looking for the eyes; "pick" = next click on the preview aims it
     const [faceBusy, setFaceBusy] = useState(false);
     const [faceMsg, setFaceMsg] = useState('');
-    const [pickAim, setPickAim] = useState(false);
+    /** the next click on the preview picks the eyes: for face zooms, or for the follow layout */
+    const [pickAim, setPickAim] = useState<false | 'zoom' | 'follow'>(false);
     // exports go through the shared queue, so they keep going while you edit other clips
     const allJobs = useExportJobs();
     const myJob = [...allJobs].reverse().find((j) => j.projectId === project.id && j.clipId === clip?.id);
@@ -389,6 +392,12 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
         };
     }, [clip?.id, video?.url, Math.floor((clip?.start ?? 0) / 15), Math.ceil((clip?.end ?? 0) / 15)]);
 
+    // the follow layout finds the eyes and mouth by itself
+    const follow = useFollow(video?.url, clip, project.style, (id, found) => {
+        latest.current = { ...latest.current, clips: latest.current.clips.map((c) => (c.id === id ? { ...c, ...found } : c)) };
+        onChange(latest.current);
+    });
+
     selectedStickerRef.current = selection?.type === 'sticker' ? selection.i : null;
     if (!clip) return <p className="text-muted">This clip no longer exists.</p>;
 
@@ -415,7 +424,8 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
     /** put a remembered step back; returns the opposite step */
     const applyStep = (st: Step): Step => {
         const p = latest.current;
-        const next = { ...p, clips: p.clips.map((c) => (c.id === clip.id ? st.clip : c)) };
+        // what was found out about the video stays known
+        const next = { ...p, clips: p.clips.map((c) => (c.id === clip.id ? { ...st.clip, ...(st.clip.trackFor || clip.trackKind === 'hand' ? {} : { track: c.track, trackFor: c.trackFor, trackKind: c.trackKind }) } : c)) };
         // words are only put back if nothing else changed them since
         if (st.words && p.transcript && p.transcript.words === st.words.after) next.transcript = { ...p.transcript, words: st.words.before };
         commit(next);
@@ -628,19 +638,6 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
         }
     }
 
-    async function reframe() {
-        if (!video) return;
-        setBusy('Finding the speaker…');
-        try {
-            const res = await analyseClip(video.url, clip.start, clip.end, style.aspect);
-            editClip({ track: res.track, thumb: res.thumb });
-            setBusy(res.track?.length ? 'The frame follows the speaker again.' : 'No face found in this clip.');
-        } catch {
-            setBusy('Could not read the video to find the speaker.');
-        }
-        setTimeout(() => setBusy(''), 3000);
-    }
-
     /** is a layout like this used by the clip, or by one of its parts? */
     const usesLayout = (test: (l: Layout) => boolean) => !!clip && (test(style.layout) || segmentsOf(clip).some((sg) => sg.layout && test(sg.layout)));
 
@@ -728,7 +725,11 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
                                 const py = ((e.clientY - r.top) / r.height) * c.height;
                                 if (pickAim) {
                                     const v = videoRef.current;
-                                    if (v?.videoWidth) aimFaceZooms(sourcePointAt(clip, style, time, v.videoWidth, v.videoHeight, c.width, c.height, px, py));
+                                    if (v?.videoWidth) {
+                                        const pt = sourcePointAt(clip, style, v.currentTime, v.videoWidth, v.videoHeight, c.width, c.height, px, py);
+                                        if (pickAim === 'follow') editClip(pinned(clip, style, pt));
+                                        else aimFaceZooms(pt);
+                                    }
                                     setPickAim(false);
                                     return;
                                 }
@@ -884,10 +885,28 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
                                 )}
                                 {!style.facecam && usesLayout(hasFacecam) && <p className="text-xs text-amber-200">Show the app where your facecam is: press “Find the facecam automatically”, or drag the box below over your face.</p>}
                                 {usesLayout((l) => l === 'side') && style.aspect === '9:16' && <p className="text-xs text-muted">Tip: side by side looks best in 16:9 or 1:1. In 9:16 both pictures get very narrow.</p>}
-                                {style.layout === 'auto' && (
-                                    <div className="flex flex-col gap-2 text-sm">
-                                        <p className="text-muted">{clip.track ? 'The frame follows the main speaker’s face.' : 'No face was found in this clip yet, so it stays centred.'}</p>
-                                        <button className="btn-ghost" disabled={!video} onClick={reframe}>Re-detect speaker</button>
+                                {usesLayout((l) => l === 'auto') && (
+                                    <div className="flex flex-col gap-3 rounded-xl bg-white/[0.04] p-3" data-follow-face>
+                                        <p className="text-sm font-semibold">👀 Follow the eyes and mouth</p>
+                                        <p className="text-xs text-muted" data-follow-state>
+                                            {follow.progress !== null
+                                                ? `Looking for the eyes and mouth… ${Math.round(follow.progress * 100)}%`
+                                                : follow.failed
+                                                  ? 'The video could not be read. Try “Look again”.'
+                                                  : clip.trackKind === 'hand'
+                                                    ? 'The camera stays where you clicked.'
+                                                    : clip.trackKind === 'action'
+                                                      ? 'No eyes and mouth found here, so the camera follows the movement. You can click on the face yourself.'
+                                                      : clip.trackKind === 'face'
+                                                        ? 'Found ✓ The camera stays on the eyes and mouth.'
+                                                        : 'Starts in a moment…'}
+                                        </p>
+                                        {follow.progress !== null && <span className="h-1 overflow-hidden rounded-full bg-white/10"><span className="block h-full bg-accent transition-[width]" style={{ width: `${Math.round(follow.progress * 100)}%` }} /></span>}
+                                        <Segmented value={style.followSize ?? 'medium'} onChange={(v) => setStyle({ followSize: v as StyleSettings['followSize'] })} items={[{ id: 'wide', label: 'Wide' }, { id: 'medium', label: 'Medium' }, { id: 'close', label: 'Close' }]} />
+                                        <div className="flex flex-wrap gap-2">
+                                            <button className="tl-btn" disabled={!video || follow.progress !== null} onClick={follow.again}>Look again</button>
+                                            <button className={`tl-btn ${pickAim === 'follow' ? '!bg-accent !text-ink' : ''}`} disabled={!video} onClick={() => setPickAim(pickAim ? false : 'follow')}>{pickAim === 'follow' ? 'Now click the face in the video…' : 'Click the face myself'}</button>
+                                        </div>
                                     </div>
                                 )}
                                 {(style.layout === 'pip' || segmentsOf(clip).some((sg) => sg.layout === 'pip')) && <PipSettingsPanel style={style} setStyle={setStyle} />}
@@ -1023,7 +1042,7 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
                                     <div className="flex flex-wrap gap-2">
                                         <button className="tl-btn" disabled={faceBusy || !video} onClick={() => addFaceZooms(project.clips.map((c) => c.id))}>Do it for all clips</button>
                                         {project.clips.some((c) => c.zooms?.some((z) => z.face)) && <button className="tl-btn" disabled={faceBusy} onClick={() => removeFaceZooms(project.clips.map((c) => c.id))}>Remove from all clips</button>}
-                                        <button className={`tl-btn ${pickAim ? '!bg-accent !text-ink' : ''}`} disabled={!video} onClick={() => setPickAim(!pickAim)}>{pickAim ? 'Now click the eyes in the video…' : '🎯 Pick the eyes'}</button>
+                                        <button className={`tl-btn ${pickAim ? '!bg-accent !text-ink' : ''}`} disabled={!video} onClick={() => setPickAim(pickAim ? false : 'zoom')}>{pickAim ? 'Now click the eyes in the video…' : '🎯 Pick the eyes'}</button>
                                         {style.faceAim && <button className="tl-btn" disabled={faceBusy} onClick={() => { setStyle({ faceAim: undefined }); addFaceZooms(project.clips.filter((c) => c.zooms?.some((z) => z.face)).map((c) => c.id), undefined); }}>Find the eyes automatically</button>}
                                     </div>
                                     {faceBusy && <p className="text-xs text-muted">Looking for awkward silences and the eyes…</p>}
@@ -1979,7 +1998,7 @@ function PartInspector({ clip, style, selection, editClip, setClip }: { clip: Cl
 
 /** All layouts as small pictures. */
 const LAYOUT_CHOICES: { id: Layout; label: string }[] = [
-    { id: 'auto', label: 'Follow' },
+    { id: 'auto', label: 'Follow face' },
     { id: 'split', label: 'Facecam' },
     { id: 'pip', label: 'PiP' },
     { id: 'manual', label: 'Fixed' },

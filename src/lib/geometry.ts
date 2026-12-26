@@ -1,5 +1,5 @@
 import { composition, hasPosition } from './layouts';
-import type { Aspect, Clip, StyleSettings } from './types';
+import type { Aspect, Clip, StyleSettings, TrackPoint } from './types';
 
 export function outputSize(aspect: Aspect, shortSide: number): { W: number; H: number } {
     const even = (n: number) => Math.round(n / 2) * 2;
@@ -41,8 +41,91 @@ export function gameWindowWidth(style: StyleSettings, vw: number, vh: number): n
     return cropWindow(vw, vh, style.aspect).cw;
 }
 
+export type PathPoint = { t: number; x: number; y?: number };
+
+/** how much of the window's width the face fills, and how far the camera may go in */
+const CLOSENESS = { wide: null, medium: { face: 0.42, max: 2.2 }, close: { face: 0.62, max: 3 } };
+
+/** The part of the source a full-screen layout shows at time t (its size; cropPath says where it is).
+ *  The follow layout goes closer in the parts where the face is small. */
+export function frameWindow(clip: Clip, style: StyleSettings, vw: number, vh: number, t: number): { cw: number; ch: number } {
+    const { cw, ch } = cropWindow(vw, vh, style.aspect);
+    const near = CLOSENESS[style.followSize ?? 'medium'];
+    if (style.layout !== 'auto' || !near || !clip.track?.length || !clip.trackFor?.length || clip.trackKind === 'action') return { cw, ch };
+    const away = ([a, b]: [number, number]) => Math.max(0, a - t, t - b);
+    const part = clip.trackFor.reduce((best, s) => (away(s) < away(best) ? s : best));
+    const face = faceSize(clip.track, part) ?? faceSize(clip.track);
+    // a clicked point has no size
+    const z = Math.min(near.max, Math.max(1, face ? (near.face * cw) / (face * vw) : near.max * 0.75));
+    return { cw: cw / z, ch: ch / z };
+}
+
+const sizes = new WeakMap<TrackPoint[], Map<string, number | undefined>>();
+/** How wide the face is in a part: from the bigger ones, so the camera never gets too close. */
+function faceSize(track: TrackPoint[], part?: [number, number]): number | undefined {
+    const known = sizes.get(track) ?? new Map<string, number | undefined>();
+    sizes.set(track, known);
+    const key = part?.join() ?? '';
+    if (!known.has(key)) {
+        const all = track.flatMap((p) => (p.s && (!part || (p.t >= part[0] - 0.01 && p.t <= part[1] + 0.01)) ? [p.s] : [])).sort((a, b) => a - b);
+        known.set(key, all[Math.floor(all.length * 0.75)]);
+    }
+    return known.get(key);
+}
+
+/**
+ * The camera's way through one stretch: small movements of the head are ignored, bigger ones pull the
+ * camera along, softly (it starts moving a little before the head does).
+ */
+function steady(pts: TrackPoint[], w: number, h: number): TrackPoint[] {
+    const middle = (k: 'x' | 'y') => pts.map((p, i) => [pts[i - 1]?.[k] ?? p[k]!, p[k]!, pts[i + 1]?.[k] ?? p[k]!].sort((a, b) => a - b)[1]);
+    const pull = (v: number[], slack: number) => {
+        let cur = v[0];
+        return v.map((x) => (cur = Math.min(x + slack, Math.max(x - slack, cur))));
+    };
+    const soften = (v: number[]) => v.map((x, i) => (v[i - 1] ?? x) * 0.25 + x * 0.5 + (v[i + 1] ?? x) * 0.25);
+    const x = soften(soften(pull(middle('x'), w * 0.07)));
+    const y = soften(soften(pull(middle('y'), h * 0.06)));
+    const out = pts.map((p, i) => ({ t: p.t, x: x[i], y: y[i] }));
+    // points on a straight line add nothing
+    return out.filter((p, i) => {
+        const a = out[i - 1];
+        const b = out[i + 1];
+        if (!a || !b) return true;
+        const k = (p.t - a.t) / Math.max(0.001, b.t - a.t);
+        return Math.abs(a.x + (b.x - a.x) * k - p.x) > 0.0005 || Math.abs(a.y + (b.y - a.y) * k - p.y) > 0.0005;
+    });
+}
+
+const ways = new WeakMap<TrackPoint[], Map<string, PathPoint[]>>();
+/** Where the window is over time, for a clip that was looked at by follow.ts (remembered: asked for every frame). */
+function followPath(clip: Clip, style: StyleSettings, vw: number, vh: number): PathPoint[] {
+    const track = clip.track!;
+    const key = `${style.aspect}|${style.followSize}|${clip.trackKind}|${vw}|${vh}|${clip.trackFor!.flat().join()}`;
+    const known = ways.get(track) ?? new Map<string, PathPoint[]>();
+    ways.set(track, known);
+    let path = known.get(key);
+    if (!path) {
+        path = clip.trackFor!.flatMap(([a, b]) => {
+            const { cw, ch } = frameWindow(clip, style, vw, vh, (a + b) / 2);
+            const place = (p: TrackPoint) => ({
+                t: p.t,
+                x: vw - cw < 1 ? 0.5 : Math.min(1, Math.max(0, (p.x * vw - cw / 2) / (vw - cw))),
+                y: p.y === undefined || vh - ch < 1 ? 0.5 : Math.min(1, Math.max(0, (p.y * vh - ch * 0.45) / (vh - ch)))
+            });
+            const pts = track.filter((p) => p.t >= a - 0.01 && p.t <= b + 0.01);
+            if (!pts.length) return [];
+            const way = clip.trackKind === 'face' ? steady(pts, cw / vw, ch / vh) : pts;
+            // from edge to edge, so the camera jumps at a cut and never slides across it
+            return [{ ...way[0], t: a }, ...way.filter((p) => p.t > a && p.t < b), { ...way[way.length - 1], t: b }].map(place);
+        });
+        known.set(key, path);
+    }
+    return path;
+}
+
 /** Crop keyframes (absolute time -> crop position) for the current layout. */
-export function cropPath(clip: Clip, style: StyleSettings, vw: number, vh: number): { t: number; x: number }[] {
+export function cropPath(clip: Clip, style: StyleSettings, vw: number, vh: number): PathPoint[] {
     // follow the action: the gameplay window slides to where things move (every layout with cropped gameplay)
     if (style.followAction && clip.actionTrack?.length && hasPosition(style.layout)) {
         const cw = gameWindowWidth(style, vw, vh);
@@ -50,19 +133,24 @@ export function cropPath(clip: Clip, style: StyleSettings, vw: number, vh: numbe
     }
     if (hasPosition(style.layout)) return [{ t: clip.start, x: style.cropX }];
     if (style.layout !== 'auto' || !clip.track?.length) return [{ t: clip.start, x: 0.5 }];
+    if (clip.trackFor) {
+        const path = followPath(clip, style, vw, vh);
+        return path.length ? path : [{ t: clip.start, x: 0.5 }];
+    }
     return clip.track.map((p) => ({ t: p.t, x: faceToPos(p.x, vw, vh, style.aspect) }));
 }
 
-export function posAt(path: { t: number; x: number }[], t: number): number {
-    if (t <= path[0].t) return path[0].x;
+export function posAt(path: PathPoint[], t: number, side: 'x' | 'y' = 'x'): number {
+    const at = (p: PathPoint) => p[side] ?? 0.5;
+    if (t <= path[0].t) return at(path[0]);
     for (let i = 1; i < path.length; i++) {
         if (t < path[i].t) {
             const a = path[i - 1];
             const b = path[i];
-            return a.x + ((b.x - a.x) * (t - a.t)) / (b.t - a.t);
+            return at(a) + ((at(b) - at(a)) * (t - a.t)) / (b.t - a.t);
         }
     }
-    return path[path.length - 1].x;
+    return at(path[path.length - 1]);
 }
 
 export type Box = { x: number; y: number; w: number; h: number };

@@ -1,9 +1,6 @@
-// Automatic reframing: finds the speaker's face through a clip and turns it into a
-// smooth crop path, so vertical clips keep the person in frame.
+// Finding faces in the video: the facecam, and the eyes for zooms (follow.ts follows them through a clip).
 import { FaceDetector, FilesetResolver } from '@mediapipe/tasks-vision';
 import { appUp } from './appServer';
-import { cropWindow } from './geometry';
-import type { Aspect } from './types';
 
 let detectorPromise: Promise<FaceDetector> | null = null;
 
@@ -24,7 +21,7 @@ function getDetector(): Promise<FaceDetector> {
 }
 
 /** Jumps to a time. Resolves false if the browser doesn't manage it in time (never waits forever). */
-function seek(v: HTMLVideoElement, t: number, timeoutMs = 4000): Promise<boolean> {
+export function seek(v: HTMLVideoElement, t: number, timeoutMs = 4000): Promise<boolean> {
     return new Promise((resolve) => {
         const timer = setTimeout(() => finish(false), timeoutMs);
         function finish(ok: boolean) {
@@ -62,104 +59,14 @@ export function closeVideo(v: HTMLVideoElement) {
     v.load();
 }
 
-export type TrackResult = { track?: { t: number; x: number }[]; thumb: string };
-
-/**
- * Samples the clip every `step` seconds, detects the largest face, and returns crop
- * keyframes (absolute time -> face centre as a fraction of the video width). Also captures a thumbnail.
- */
-export async function analyseClip(
-    videoUrl: string,
-    start: number,
-    end: number,
-    aspect: Aspect,
-    opts: { video?: HTMLVideoElement; track?: boolean; budgetMs?: number } = {}
-): Promise<TrackResult> {
-    // a shared video element can be passed in so a long file isn't opened again for every clip
-    const own = !opts.video;
-    const v = opts.video ?? (await openVideo(videoUrl));
-    try {
-        return await analyse(v, start, end, aspect, opts.track !== false, opts.budgetMs ?? 45000);
-    } finally {
-        if (own) closeVideo(v);
-    }
-}
-
-async function analyse(v: HTMLVideoElement, start: number, end: number, aspect: Aspect, wantTrack: boolean, budgetMs: number): Promise<TrackResult> {
-    const began = performance.now();
-    const vw = v.videoWidth;
-    const vh = v.videoHeight;
-    const scale = Math.min(1, 640 / vw);
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.round(vw * scale);
-    canvas.height = Math.round(vh * scale);
-    const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
-
-    // thumbnail
+/** A small picture of the clip, a second after it starts. */
+export async function clipThumb(v: HTMLVideoElement, start: number, end: number): Promise<string> {
     await seek(v, Math.min(end - 0.1, start + 1), 8000);
-    const thumbCanvas = document.createElement('canvas');
-    thumbCanvas.width = 320;
-    thumbCanvas.height = Math.round((320 * vh) / vw);
-    thumbCanvas.getContext('2d')!.drawImage(v, 0, 0, thumbCanvas.width, thumbCanvas.height);
-    const thumb = thumbCanvas.toDataURL('image/jpeg', 0.7);
-
-    const { cw } = cropWindow(vw, vh, aspect);
-    if (!wantTrack || vw - cw < 4) return { thumb }; // not needed, or the source already fits
-
-    let detector: FaceDetector;
-    try {
-        detector = await getDetector();
-    } catch {
-        return { thumb };
-    }
-
-    const centers: (number | null)[] = [];
-    const times: number[] = [];
-    // at most ~40 looks per clip, and never longer than the time budget
-    const step = Math.max(0.5, (end - start) / 40);
-    let misses = 0;
-    for (let t = start; t < end; t += step) {
-        if (performance.now() - began > budgetMs || misses >= 3) break;
-        if (!(await seek(v, t))) {
-            misses++;
-            continue;
-        }
-        misses = 0;
-        ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
-        const result = detector.detect(canvas);
-        let best: { x: number; area: number } | null = null;
-        for (const d of result.detections) {
-            const b = d.boundingBox;
-            if (!b) continue;
-            const area = b.width * b.height;
-            if (!best || area > best.area) best = { x: (b.originX + b.width / 2) / scale, area };
-        }
-        centers.push(best ? best.x : null);
-        times.push(t);
-    }
-
-    if (!centers.length || centers.every((c) => c === null)) return { thumb };
-
-    // fill gaps with the nearest known position
-    let last = centers.find((c) => c !== null) as number;
-    const filled = centers.map((c) => (c === null ? last : (last = c)));
-
-    const toPos = (cx: number) => cx / vw; // stored as face centre; converted per aspect ratio later
-    // hold the frame steady; only move when the face drifts far for two samples in a row
-    const track: { t: number; x: number }[] = [];
-    let cur = filled[0];
-    track.push({ t: start, x: toPos(cur) });
-    for (let i = 1; i < filled.length; i++) {
-        const far = Math.abs(filled[i] - cur) > cw * 0.22;
-        const confirmed = i + 1 < filled.length ? Math.abs(filled[i + 1] - cur) > cw * 0.22 : true;
-        if (far && confirmed) {
-            track.push({ t: times[i], x: toPos(cur) });
-            cur = (filled[i] + (filled[i + 1] ?? filled[i])) / 2;
-            track.push({ t: times[i] + 0.35, x: toPos(cur) });
-        }
-    }
-    track.push({ t: end, x: toPos(cur) });
-    return { track, thumb };
+    const c = document.createElement('canvas');
+    c.width = 320;
+    c.height = Math.round((320 * v.videoHeight) / v.videoWidth);
+    c.getContext('2d')!.drawImage(v, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', 0.7);
 }
 
 export type Rect = { x: number; y: number; w: number; h: number };
@@ -228,7 +135,7 @@ export async function detectFacecam(videoUrl: string, duration: number, samples 
 let looseDetectorPromise: Promise<FaceDetector> | null = null;
 /** A more forgiving detector, so faces that are only eyes and a mouth (e.g. a cartoon with a
  *  real person's eyes and mouth) are still found. */
-function getLooseDetector(): Promise<FaceDetector> {
+export function getLooseDetector(): Promise<FaceDetector> {
     if (!looseDetectorPromise) {
         looseDetectorPromise = (async () => {
             await appUp(); // these files come from the app
@@ -247,7 +154,7 @@ function getLooseDetector(): Promise<FaceDetector> {
 /** A point to zoom on (fractions of the video frame): between the eyes, a little toward the mouth. */
 export type FacePoint = { x: number; y: number; size: number };
 
-function pointFrom(d: { boundingBox?: { originX: number; originY: number; width: number; height: number }; keypoints?: { x: number; y: number }[] }, sx: number, sy: number, sw: number, sh: number, W: number, H: number): FacePoint | null {
+export function pointFrom(d: { boundingBox?: { originX: number; originY: number; width: number; height: number }; keypoints?: { x: number; y: number }[] }, sx: number, sy: number, sw: number, sh: number, W: number, H: number): FacePoint | null {
     const k = d.keypoints;
     const b = d.boundingBox;
     if (!b) return null;

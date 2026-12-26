@@ -1,5 +1,7 @@
 export type Word = { text: string; start: number; end: number };
 export type Segment = { start: number; end: number; text: string };
+/** a place in the picture at a time (source seconds): fractions of the frame; s = width of the face */
+export type TrackPoint = { t: number; x: number; y?: number; s?: number };
 export type Energy = { step: number; db: number[] };
 export type Transcript = { language: string; words: Word[]; segments: Segment[]; energy?: Energy };
 export type AudioEvent = { start: number; end: number; type: 'reaction' | 'loud' | 'chat' | 'hype' | 'game' | 'visual'; strength: number; label?: string };
@@ -36,8 +38,12 @@ export type Clip = {
     keywords: string[];
     /** emoji to pop up next to a keyword */
     emojis: { word: string; emoji: string }[];
-    /** auto-reframe path: time (absolute, seconds) -> face centre as a fraction of video width */
-    track?: { t: number; x: number }[];
+    /** where the eyes and mouth are (follow layout). Older projects only have x, already steadied. */
+    track?: TrackPoint[];
+    /** the stretches of the video that were looked at for `track` */
+    trackFor?: [number, number][];
+    /** what is followed: a face, the movement (nobody was found), or a point that was clicked */
+    trackKind?: 'face' | 'action' | 'hand';
     thumb?: string; // data URL
     /** the parts of the video that make up this clip, in order (absolute source times).
      *  When present this is the source of truth; `cuts`/`splits` are only used by older projects. */
@@ -145,6 +151,8 @@ export type StyleSettings = {
     captionLang?: 'original' | 'translated' | 'both';
     /** stream chat shown on screen (needs a chat replay on the project) */
     chatOverlay?: { on: boolean; position: 'top' | 'middle' | 'bottom'; side: 'left' | 'right' };
+    /** follow layout: how close the camera gets (medium when not set) */
+    followSize?: 'wide' | 'medium' | 'close';
     /** the gameplay crop follows where things move on screen (Fixed, Facecam and bubble layouts) */
     followAction?: boolean;
     /** caption size, 1 = the style's normal size */

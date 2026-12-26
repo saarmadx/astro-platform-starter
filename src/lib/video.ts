@@ -7,7 +7,8 @@ import { drawFreezeText, drawHookTitleText, drawReplayBadge, drawSticker, emojiP
 import { allShakes, allSfx, allZooms, replayLength, replayMidpoint, teaserLength } from './fx';
 import { sfxWav } from './sfx';
 import { chatStates, drawChatBox, type ChatMsg } from './chatOverlay';
-import { coverBox, cropPath, cropWindow, outputSize, posAt, type Box } from './geometry';
+import { coverBox, cropPath, cropWindow, frameWindow, outputSize, posAt, type Box, type PathPoint } from './geometry';
+import { followClip, followMissing } from './follow';
 import { FONT_FILES, getTemplate, perLine } from './templates';
 import { keptSegments, outputDuration, segAt, segmentsOf, styleAt, toOutput, toOutputClamped, toSource } from './timeline';
 import type { Brand, Clip, Project, StyleSettings, Word, Zoom } from './types';
@@ -262,18 +263,53 @@ export async function extractAudioRanges(file: File, ranges: { start: number; en
 // ---------- helpers ----------
 
 /** ffmpeg expression for a piecewise-linear crop path (pixels), in part time `t`. */
-function cropExpr(points: { t: number; x: number }[], maxX: number): string {
-    if (points.length === 1) return (points[0].x * maxX).toFixed(1);
-    const px = points.map((p) => ({ t: p.t, x: p.x * maxX }));
-    let expr = px[px.length - 1].x.toFixed(1);
-    for (let i = px.length - 1; i >= 1; i--) {
-        const a = px[i - 1];
-        const b = px[i];
-        const span = Math.max(0.001, b.t - a.t);
-        const seg = `${a.x.toFixed(1)}+(${(b.x - a.x).toFixed(1)})*(t-${a.t.toFixed(3)})/${span.toFixed(3)}`;
-        expr = `if(lt(t,${b.t.toFixed(3)}),${seg},${expr})`;
-    }
-    return `clip(${expr},0,${maxX.toFixed(1)})`;
+function cropExpr(points: PathPoint[], maxX: number, side: 'x' | 'y' = 'x'): string {
+    const px = points.map((p) => ({ t: p.t, x: (p[side] ?? 0.5) * maxX }));
+    if (px.every((p) => Math.abs(p.x - px[0].x) < 0.05)) return px[0].x.toFixed(1);
+    // halved again and again, so a long path stays quick to work out for every picture
+    const between = (from: number, to: number): string => {
+        if (to < from) return px[px.length - 1].x.toFixed(1);
+        if (from === to) {
+            const a = px[from - 1];
+            const b = px[from];
+            const span = Math.max(0.001, b.t - a.t);
+            return `${a.x.toFixed(1)}+(${(b.x - a.x).toFixed(2)})*(t-${a.t.toFixed(3)})/${span.toFixed(3)}`;
+        }
+        const mid = (from + to) >> 1;
+        return `if(lt(t,${px[mid].t.toFixed(3)}),${between(from, mid)},${between(mid + 1, to)})`;
+    };
+    const end = px[px.length - 1];
+    return `clip(if(lt(t,${px[0].t.toFixed(3)}),${px[0].x.toFixed(1)},if(lt(t,${end.t.toFixed(3)}),${between(1, px.length - 1)},${end.x.toFixed(1)})),0,${maxX.toFixed(1)})`;
+}
+
+/** The points that matter for a piece of `len` seconds (with one before and one after it). */
+function pathPart(points: PathPoint[], len: number): PathPoint[] {
+    let a = 0;
+    while (a + 1 < points.length && points[a + 1].t <= 0) a++;
+    let b = points.length - 1;
+    while (b > a && points[b - 1].t >= len) b--;
+    return points.slice(a, b + 1);
+}
+
+/**
+ * Crop + scale for a window that moves. Cropping goes in steps of 2 pixels, which would show as little
+ * jerks once enlarged, so it is cut a bit too big first and the rest is moved in the finished size.
+ */
+function movingCrop(points: PathPoint[], vw: number, vh: number, cw: number, ch: number, W: number, H: number): string {
+    const axis = (side: 'x' | 'y', full: number, size: number, target: number) => {
+        const free = Math.max(0, full - size);
+        const pos = cropExpr(points, free, side);
+        const room = free >= 6 && pos.includes('t') ? 4 : 0;
+        if (!room) return { size: even(size), at: /^[\d.]+$/.test(pos) ? `${Math.round(+pos)}` : pos, scaled: target, rest: '0' };
+        const big = even(size) + room;
+        const first = `min(2*floor((${pos})/2),${2 * Math.floor((full - big) / 2)})`;
+        const k = target / size;
+        return { size: big, at: first, scaled: even(big * k), rest: `max(0,((${pos})-${first})*${k.toFixed(5)})` };
+    };
+    const x = axis('x', vw, cw, W);
+    const y = axis('y', vh, ch, H);
+    const second = x.rest === '0' && y.rest === '0' ? '' : `,crop=w=${W}:h=${H}:x='${x.rest}':y='${y.rest}'`;
+    return `crop=w=${x.size}:h=${y.size}:x='${x.at}':y='${y.at}',scale=${x.scaled}:${y.scaled}:flags=bicubic${second}`;
 }
 
 function dataUrlBytes(url: string): Uint8Array {
@@ -419,9 +455,11 @@ function layout(
     H: number,
     zooms: PieceZoom[],
     shakeAll: string | null,
-    cropPoints: { t: number; x: number }[],
+    cropPoints: PathPoint[],
     style: StyleSettings,
-    addInput: (path: string) => string
+    addInput: (path: string) => string,
+    /** a time (source seconds) inside this piece */
+    at: number
 ): string {
     const vw = o.videoWidth;
     const vh = o.videoHeight;
@@ -471,6 +509,7 @@ function layout(
         const mid = zooms.length ? (zooms[0].start + zooms[0].end) / 2 : 0;
         return posAt(cropPoints, mid) * maxX;
     };
+    const midCropY = (maxY: number) => posAt(cropPoints, zooms.length ? (zooms[0].start + zooms[0].end) / 2 : 0, 'y') * maxY;
     const comp = composition(style, W, H, vw, vh);
     if (style.layout === 'fit') {
         g.push(`[${v}]split[fa][fb]`);
@@ -551,9 +590,8 @@ function layout(
         const whole = shakeAll ? `,zoompan=z='if(${shakeAll},1.1,1)':x='max(0,min(iw-iw/zoom,iw/2-iw/zoom/2+if(${shakeAll},iw*0.022*sin(in*2.7),0)))':y='max(0,min(ih-ih/zoom,ih/2-ih/zoom/2+if(${shakeAll},ih*0.022*cos(in*3.1),0)))':d=1:s=${W}x${H}:fps=${FPS}` : '';
         g.push(`[${on}]${seams}setsar=1${whole}[v0]`);
     } else {
-        const { cw, ch, y } = cropWindow(vw, vh, style.aspect);
-        const maxX = Math.max(0, vw - cw);
-        g.push(`[${v}]crop=w=${even(cw)}:h=${even(ch)}:x='${cropExpr(cropPoints, maxX)}':y=${Math.round(y)},scale=${W}:${H}:flags=bicubic,setsar=1${zp(W, H, 'main', { x: midCropX(maxX), y: Math.round(y), w: even(cw), h: even(ch) })}[v0]`);
+        const { cw, ch } = frameWindow(o.clip, style, vw, vh, at);
+        g.push(`[${v}]${movingCrop(cropPoints, vw, vh, cw, ch, W, H)},setsar=1${zp(W, H, 'main', { x: midCropX(Math.max(0, vw - cw)), y: midCropY(Math.max(0, vh - ch)), w: cw, h: ch })}[v0]`);
     }
     return 'v0';
 }
@@ -679,13 +717,14 @@ function videoPartCommand(o: RenderOptions, input: string, ws: number, we: numbe
     const shakeTimes = allShakes(clip).filter((s) => s.kind !== 'flash').map((s) => rel(outT(s.t))).filter((a) => a > -0.5 && a < partLen);
     const shake = shakeTimes.length ? shakeTimes.map((a) => `between(in/${FPS},${a.toFixed(2)},${(a + 0.45).toFixed(2)})`).join('+') : null;
     // every piece has a single framing (pieces are split where a part's layout changes)
-    const ls = styleAt(clip, style, toSource(clip, (ws + Math.max(ws, Math.min(we, tm.total) - 0.01)) / 2, segs));
-    const cropPoints = cropPath(clip, ls, o.videoWidth, o.videoHeight).map((p) => ({ t: rel(outT(Math.max(clip.start, p.t))), x: p.x }));
+    const middle = toSource(clip, (ws + Math.max(ws, Math.min(we, tm.total) - 0.01)) / 2, segs);
+    const ls = styleAt(clip, style, middle);
+    const cropPoints = pathPart(cropPath(clip, ls, o.videoWidth, o.videoHeight).map((p) => ({ ...p, t: rel(outT(Math.max(clip.start, p.t))) })), partLen);
     const addInput = (path: string) => {
         inputs.push('-loop', '1', '-i', path);
         return `${n++}:v`;
     };
-    v = layout(o, g, v, W, H, zooms, shake, cropPoints, ls, addInput);
+    v = layout(o, g, v, W, H, zooms, shake, cropPoints, ls, addInput, middle);
 
     for (const [i, s] of allShakes(clip).filter((s) => s.kind !== 'shake').entries()) {
         const a = rel(outT(s.t));
@@ -765,14 +804,14 @@ function replayCommand(o: RenderOptions, input: string, W: number, H: number, ou
     let n = 1;
     const rs = styleAt(clip, style, r.start);
     const pos = cropPath(clip, rs, o.videoWidth, o.videoHeight);
-    const at = pos.reduce((best, p) => (p.t <= r.start ? p : best), pos[0]);
+    const way = pathPart(pos.map((p) => ({ ...p, t: (p.t - r.start) / r.speed })), (r.end - r.start) / r.speed);
     const addInput = (path: string) => {
         inputs.push('-loop', '1', '-i', path);
         return `${n++}:v`;
     };
     // layouts made of several pictures zoom as one picture in the replay, like the preview
     const several = !!composition(rs, W, H, o.videoWidth, o.videoHeight);
-    let v = layout(o, g, 'vr', W, H, several ? [] : [{ start: 0, end: 100000, scale: 1.18 }], null, [{ t: 0, x: at.x }], rs, addInput);
+    let v = layout(o, g, 'vr', W, H, several ? [] : [{ start: 0, end: 100000, scale: 1.18 }], null, way, rs, addInput, r.start);
     if (several && replayZoom(rs.layout) > 1) {
         g.push(`[${v}]zoompan=z=${replayZoom(rs.layout)}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=${W}x${H}:fps=${FPS}[vrz]`);
         v = 'vrz';
@@ -892,7 +931,23 @@ function inTurn<T>(job: () => Promise<T>): Promise<T> {
     return run;
 }
 export function renderClip(o: RenderOptions): Promise<Blob> {
-    return inTurn(async () => (teaserLength(o.clip) && (await hasAudio(o.file)) ? renderWithTeaser(o) : renderClipNow(o)));
+    return inTurn(async () => {
+        o = await withFollow(o);
+        return teaserLength(o.clip) && (await hasAudio(o.file)) ? renderWithTeaser(o) : renderClipNow(o);
+    });
+}
+
+/** A clip with the follow layout that was never opened in the editor: find the eyes and mouth now. */
+async function withFollow(o: RenderOptions): Promise<RenderOptions> {
+    if (!followMissing(o.clip, o.style).length) return o;
+    const url = URL.createObjectURL(o.file);
+    try {
+        return { ...o, clip: { ...o.clip, ...(await followClip(url, o.clip, o.style)) } };
+    } catch {
+        return o; // stays in the middle
+    } finally {
+        URL.revokeObjectURL(url);
+    }
 }
 
 /** The hook-first opening as a clip of its own: the peak moment, ending on a rewind flash and whoosh. */
@@ -949,7 +1004,7 @@ async function renderClipNow(o: RenderOptions): Promise<Blob> {
     const runs: { start: number; end: number; key: string }[] = [];
     let acc = 0;
     for (const sg of segmentsOf(clip)) {
-        const key = `${sg.layout ?? style.layout}|${sg.cropX ?? style.cropX}|${sg.splitRatio ?? style.splitRatio}`;
+        const key = `${sg.layout ?? style.layout}|${sg.cropX ?? style.cropX}|${sg.splitRatio ?? style.splitRatio}|${frameWindow(clip, styleAt(clip, style, sg.start), o.videoWidth, o.videoHeight, (sg.start + sg.end) / 2).cw.toFixed(1)}`;
         const len = sg.end - sg.start;
         const last = runs[runs.length - 1];
         if (last && last.key === key) last.end = acc + len;

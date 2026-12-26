@@ -2,7 +2,7 @@
 # Runs every browser test against a running app (npm run dev, port 4321).
 #   bash tests/run.sh            all tests
 #   bash tests/run.sh chat look  only these
-# Needs Playwright with Chromium (cd tests && npm install && npx playwright install chromium) and ffmpeg.
+# Needs Playwright with Chromium (cd tests && npm install && npx playwright install chromium), ffmpeg, and python3 with pillow and numpy (the follow test).
 cd "$(dirname "$0")" || exit 1
 curl -s -o /dev/null http://localhost:4321/studio || { echo "Start the app first: npm run dev"; exit 1; }
 W=$(mktemp -d); cp -r assets/. "$W"; mkdir -p "$W/log"
@@ -23,6 +23,6 @@ $bad}"
 }
 if [ $# -gt 0 ]; then lane "$@"; else
   # two at a time: more would slow the videos down and make the timing checks unreliable
-  lane hookseries midreplay action layouts reliability connection fullcheck cuts clicker & lane captions finding eyecatch server-gone keeps-going newui regress look gtaapp chat sizes pages timeline editor-tools & wait
+  lane hookseries midreplay action layouts reliability connection fullcheck cuts clicker follow & lane captions finding eyecatch server-gone keeps-going newui regress look gtaapp chat sizes pages timeline editor-tools & wait
 fi
 echo "Pictures, videos and logs: $W"
