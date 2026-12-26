@@ -12,13 +12,13 @@ import { drawScene } from '../lib/draw';
 import { outputSize } from '../lib/geometry';
 import { CutPlayer, nextJump } from '../lib/cutPlayer';
 import type { Followed } from '../lib/follow';
-import { useFollow } from '../lib/useFollow';
+import { useFollow, withFound } from '../lib/useFollow';
 import { outputDuration, skipCut } from '../lib/timeline';
 import { joinVideos, renderCard, renderClip } from '../lib/video';
 import { chatSpikes, parseChat, keepMessages } from '../lib/chat';
 import { textOverlayPng, wrap } from '../lib/draw';
 import { perLine, TITLE_FONT } from '../lib/templates';
-import type { Brand, ContentMode, Picker, Project } from '../lib/types';
+import type { Brand, Clip, ContentMode, Picker, Project } from '../lib/types';
 import { isMoment, MOMENT_HELP } from '../lib/types';
 import { MODES, PICKERS } from './Home';
 import { MODE_LABEL, modesOf } from '../lib/modes';
@@ -42,6 +42,8 @@ type Props = {
     onRecaption: (scope: 'clips' | 'clips-best' | 'all') => void;
     onDelete: () => void;
     onChange: (p: Project) => void;
+    /** change part of the newest project (for work that takes a while) */
+    onPatch: (change: (p: Project) => Project) => Project | undefined;
     onPaste: (answer: string) => Promise<void>;
     onSwitchCaptions: () => void;
     onBack?: () => void;
@@ -70,7 +72,7 @@ export const safeName = (t: string) => {
     return !n || /^(con|prn|aux|nul|com\d|lpt\d)$/i.test(n) ? 'clip' : n;
 };
 
-export default function ProjectView({ project, video, progress, error, brand, onOpenClip, onAttach, link, onReconnect, onRegenerate, onRecaption, onDelete, onChange, onPaste, onSwitchCaptions, onBack }: Props) {
+export default function ProjectView({ project, video, progress, error, brand, onOpenClip, onAttach, link, onReconnect, onRegenerate, onRecaption, onDelete, onChange, onPatch, onPaste, onSwitchCaptions, onBack }: Props) {
     const [sort, setSort] = useState<'score' | 'time'>('score');
     // "Export all" adds every clip to the shared export queue; this shows how far that batch is
     const jobs = useExportJobs();
@@ -263,7 +265,7 @@ export default function ProjectView({ project, video, progress, error, brand, on
                                     return;
                                 }
                                 const spikes = chatSpikes(msgs);
-                                onChange({ ...project, chat: { name: f.name, spikes, messages: keepMessages(msgs) } });
+                                onPatch((p) => ({ ...p, chat: { name: f.name, spikes, messages: keepMessages(msgs) } }));
                                 setChatMsg(
                                     (spikes.length ? `Found ${spikes.length} moments where chat exploded. Click “Find new clips” to use them.` : 'The chat was added, but it has no moments where chat exploded.') +
                                         (msgs.length ? ` ${msgs.length} messages can also be shown on screen: Effects tab → Chat on screen.` : '')
@@ -327,7 +329,7 @@ export default function ProjectView({ project, video, progress, error, brand, on
             )}
             {chatMsg && <p className="rounded-lg bg-sky-500/10 px-3 py-2 text-sm text-sky-100">{chatMsg}</p>}
             {compile && video && <CompilationMaker project={project} clips={clips} video={video} brand={brand} onClose={() => setCompile(false)} />}
-            {reel && video && <ReelPreview project={project} clips={clips} start={reelStart} video={video} brand={brand} onClose={() => setReel(false)} onOpen={onOpenClip} onFound={(id, found) => onChange({ ...project, clips: project.clips.map((c) => (c.id === id ? { ...c, ...found } : c)) })} />}
+            {reel && video && <ReelPreview project={project} clips={clips} start={reelStart} video={video} brand={brand} onClose={() => setReel(false)} onOpen={onOpenClip} onFound={(id, found, before) => onPatch((p) => ({ ...p, clips: p.clips.map((c) => (c.id === id ? withFound(c, found, before) : c)) }))} />}
 
             {(error || batchError) && (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-red-500/15 px-3 py-2 text-sm text-red-200">
@@ -513,7 +515,7 @@ function PastePanel({ project, onPaste }: { project: Project; onPaste: (answer: 
 }
 
 /** Plays every clip back to back, like scrolling Shorts. */
-function ReelPreview({ project, clips, start = 0, video, brand, onClose, onOpen, onFound }: { onFound: (clipId: string, found: Followed) => void; project: Project; clips: Project['clips']; start?: number; video: LoadedVideo; brand: Brand; onClose: () => void; onOpen: (id: string) => void }) {
+function ReelPreview({ project, clips, start = 0, video, brand, onClose, onOpen, onFound }: { onFound: (clipId: string, found: Followed, before: Clip['track']) => void; project: Project; clips: Project['clips']; start?: number; video: LoadedVideo; brand: Brand; onClose: () => void; onOpen: (id: string) => void }) {
     const [i, setI] = useState(() => Math.min(start, Math.max(0, clips.length - 1)));
     const vRef = useRef<HTMLVideoElement | null>(null);
     const playerA = useRef<HTMLVideoElement>(null);

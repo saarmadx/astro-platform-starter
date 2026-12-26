@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { followClip, followMissing, type Followed } from './follow';
 import type { Clip, StyleSettings } from './types';
 
+/** The clip with what the search found, unless the camera was aimed by hand (or found anew) since the search began. */
+export const withFound = (c: Clip, found: Followed, before: Clip['track']): Clip => (c.track === before ? { ...c, ...found } : c);
+
 // one search at a time: two would make each other (and the preview) slow
 let turn: Promise<unknown> = Promise.resolve();
 
@@ -9,7 +12,7 @@ let turn: Promise<unknown> = Promise.resolve();
  * Looks for the eyes and mouth by itself as soon as a clip (or one of its parts) uses the follow
  * layout, and again for stretches that are added later. `progress` is 0..1 while it is looking.
  */
-export function useFollow(url: string | undefined, clip: Clip | undefined, style: StyleSettings, save: (clipId: string, found: Followed) => void) {
+export function useFollow(url: string | undefined, clip: Clip | undefined, style: StyleSettings, save: (clipId: string, found: Followed, before: Clip['track']) => void) {
     const [work, setWork] = useState<{ id: string; ratio: number } | null>(null);
     const [failed, setFailed] = useState<string | null>(null);
     const now = useRef({ clip, style, save });
@@ -18,7 +21,7 @@ export function useFollow(url: string | undefined, clip: Clip | undefined, style
     const key = missing && `${url} ${clip!.id} ${missing}`;
 
     const run = (again: boolean) => {
-        const { clip: c, style: st } = now.current;
+        const { clip: c, style: st, save } = now.current;
         if (!url || !c) return;
         const mine = key;
         setFailed(null);
@@ -27,7 +30,7 @@ export function useFollow(url: string | undefined, clip: Clip | undefined, style
             // what is needed can have changed while it waited for its turn
             const cur = now.current.clip?.id === c.id ? now.current.clip : c;
             const found = await followClip(url, cur, now.current.style ?? st, { again, onProgress: (ratio) => setWork((w) => (w && ratio - w.ratio > 0.03 ? { id: c.id, ratio } : w)) });
-            now.current.save(c.id, found);
+            save(c.id, found, cur.track);
         });
         turn = job.catch(() => setFailed(mine || 'again')).finally(() => setWork(null));
     };

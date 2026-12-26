@@ -72,9 +72,18 @@ export function prepareSpeech() {
 export async function decode16k(blob: Blob): Promise<Float32Array> {
     const Ctx = window.OfflineAudioContext || (window as unknown as { webkitOfflineAudioContext: typeof OfflineAudioContext }).webkitOfflineAudioContext;
     const ctx = new Ctx(1, 16000, 16000);
-    const buf = await ctx.decodeAudioData(await blob.arrayBuffer());
-    return buf.getChannelData(0);
+    // the sound can end before the picture: then the last piece holds nothing (or nearly nothing)
+    if (blob.size < EMPTY_BYTES) return new Float32Array(0);
+    try {
+        const buf = await ctx.decodeAudioData(await blob.arrayBuffer());
+        return buf.getChannelData(0);
+    } catch (e) {
+        if (blob.size < 12_000) return new Float32Array(0); // only a file header, no sound in it
+        throw e;
+    }
 }
+/** A sound file smaller than this has no sound in it (0.1 s is about 400 bytes at the lowest quality). */
+const EMPTY_BYTES = 400;
 
 /** Transcribe one chunk; times are offset to the chunk's place in the video. */
 export async function transcribeChunk(
@@ -84,6 +93,7 @@ export async function transcribeChunk(
     quality: AsrQuality,
     onDownload: (loaded: number, total: number) => void
 ): Promise<Word[]> {
+    if (audio.length < 1600) return []; // less than 0.1 s: nobody says anything in it
     if (!worker) await appUp(); // the speech engine's own code comes from the app
     const w = getWorker();
     const id = nextId++;

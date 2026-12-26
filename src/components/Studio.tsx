@@ -9,6 +9,7 @@ import { applyFx } from '../lib/presets';
 import { makeFaceZooms, withFaceZooms } from '../lib/facezoom';
 import { loadStylePrefs } from '../lib/stylePrefs';
 import { fixTranscript } from '../lib/vocab';
+import { mergeRecaption } from '../lib/recaption';
 import { scanPicture } from '../lib/eyecatch';
 import { analyseAction } from '../lib/action';
 import { hasFacecam, hasPosition } from '../lib/layouts';
@@ -51,7 +52,19 @@ function readMeta(url: string): Promise<{ duration: number; width: number; heigh
         v.onloadedmetadata = () => {
             // the sound opens but there is no picture: nothing could be previewed, framed or shown in thumbnails
             if (!v.videoWidth) reject(new Error('Your browser can’t show the picture of this video. It is probably HEVC (H.265). Record in H.264 (in OBS: Settings, Output, Video Encoder), or convert it to an H.264 MP4 with the free HandBrake app.'));
-            else resolve({ duration: v.duration, width: v.videoWidth, height: v.videoHeight });
+            else if (Number.isFinite(v.duration)) done();
+            else {
+                // recordings made in a browser don't say how long they are: jumping past the end finds out
+                timer = window.setTimeout(() => reject(new Error('The length of this video can’t be read. Convert it to an MP4 first, for example with the free HandBrake app.')), 60_000);
+                v.ondurationchange = v.onseeked = () => Number.isFinite(v.duration) && done();
+                v.currentTime = 1e10;
+            }
+        };
+        let timer = 0;
+        const done = () => {
+            clearTimeout(timer);
+            v.ondurationchange = v.onseeked = null;
+            resolve({ duration: v.duration, width: v.videoWidth, height: v.videoHeight });
         };
         v.onerror = () => reject(new Error('This file could not be opened as a video. It may be damaged or unfinished. Try an MP4.'));
         v.src = url;
@@ -157,6 +170,7 @@ export default function Studio() {
             runTokens.current[id] = (runTokens.current[id] ?? 0) + 1;
             projectsRef.current = projectsRef.current.filter((p) => p.id !== id);
             setProjects(projectsRef.current);
+            clearProgress(id);
         });
         const onStorage = (e: StorageEvent) => e.key === 'clipsmith.brand' && setBrandState(loadBrand());
         window.addEventListener('storage', onStorage);
@@ -179,7 +193,15 @@ export default function Studio() {
     }, [update]);
 
     const runTokens = useRef<Record<string, number>>({});
+    const clearProgress = (id: string) =>
+        setProgress((pr) => {
+            if (!(id in pr)) return pr;
+            const n = { ...pr };
+            delete n[id];
+            return n;
+        });
     const setStep = (id: string, label: string, ratio: number) => {
+        if (!projectsRef.current.some((p) => p.id === id)) return; // deleted meanwhile
         // remember the last step, so "Processing stopped" can say where it stopped if the tab closes
         try {
             localStorage.setItem(`clipsmith.lastStep.${id}`, label);
@@ -221,7 +243,7 @@ export default function Studio() {
         // stopped while making thumbnails: the clips are already there, so only finish that step
         if (!retranscribe && p.status === 'clipping' && p.clips.length && p.transcript) {
             try {
-                await reframe(p, url);
+                await complete(p.id, url);
             } finally {
                 setProgress((pr) => {
                     const n = { ...pr };
@@ -351,6 +373,13 @@ export default function Studio() {
         const found2 = style;
         const p = patch(project.id, (cur) => ({ ...cur, status: 'clipping', clips, previousClips: cur.clips.length ? cur.clips : cur.previousClips, style: searched ? { ...cur.style, layout: found2.layout, facecam: found2.facecam } : cur.style }));
         if (!p) return; // deleted meanwhile
+        await complete(p.id, url);
+    }
+
+    /** What is left once the clips are chosen: thumbnails, their final captions, and the face zooms. */
+    async function complete(id: string, url: string) {
+        const p = projectsRef.current.find((x) => x.id === id);
+        if (!p) return;
         await reframe(p, url);
         const local = (p.options.asr ?? 'local') === 'local' && !p.options.captionsOnly;
         // the clips get the most accurate captions (Best) if asked; else Speed boost's Accurate pass
@@ -463,7 +492,13 @@ export default function Studio() {
         else setView({ name: 'home' });
         for (const m of made) {
             setStep(m.project.id, 'Waiting in line (starts when the video before it is done)', 0);
-            queue.current = queue.current.then(() => run(projectsRef.current.find((x) => x.id === m.project.id) ?? m.project, m.file, m.url, true)).catch(() => {});
+            queue.current = queue.current
+                .then(() => {
+                    const p = projectsRef.current.find((x) => x.id === m.project.id);
+                    if (p) return run(p, m.file, m.url, true);
+                    clearProgress(m.project.id); // deleted while it waited in line
+                })
+                .catch(() => {});
         }
         return skipped;
     }
@@ -630,7 +665,12 @@ export default function Studio() {
                     ? await recaptionRanges(vid.file, p.transcript, clipRanges(p.clips, p.duration), engine.language, (label, r) => setStep(id, label, r), undefined, scope === 'clips-best' && engine.asr === 'local' ? 'best' : 'accurate')
                     : await transcribeVideo(vid.file, p.duration, accessCode, (label, r) => setStep(id, label, r), engine);
             if (transcript.words.length === 0) throw new Error('No speech was found. Check that the video language is set correctly.');
-            patch(id, (cur) => ({ ...cur, transcript: fixTranscript(transcript, cur.options.vocab), captionShift: 0, partial: undefined, options: scope === 'all' ? { ...cur.options, asrQuality: engine.quality } : cur.options }));
+            patch(id, (cur) => {
+                // captions fixed or moved while this was running stay as you made them
+                const moved = Math.round(((cur.captionShift ?? 0) - (p.captionShift ?? 0)) * 100) / 100;
+                const fresh = mergeRecaption(p.transcript, cur.transcript, fixTranscript(transcript, cur.options.vocab), moved);
+                return { ...cur, transcript: fresh, captionShift: moved, partial: undefined, options: scope === 'all' ? { ...cur.options, asrQuality: engine.quality } : cur.options };
+            });
             return true;
         } catch (e) {
             const msg = e instanceof Error ? e.message : String(e);
@@ -651,6 +691,7 @@ export default function Studio() {
         runTokens.current[id] = (runTokens.current[id] ?? 0) + 1; // stop its background work
         projectsRef.current = projectsRef.current.filter((p) => p.id !== id);
         setProjects(projectsRef.current);
+        clearProgress(id);
         setView({ name: 'home' });
     }
 
@@ -732,6 +773,7 @@ export default function Studio() {
                             onSwitchCaptions={() => switchCaptions(current.id)}
                             onRecaption={(scope) => recaption(current.id, scope)}
                             onChange={update}
+                            onPatch={(change) => patch(current.id, change)}
                             onBack={() => setView({ name: 'home' })}
                         />
                     )}
@@ -742,6 +784,7 @@ export default function Studio() {
                             video={videos[current.id]}
                             brand={brand}
                             onChange={update}
+                            onPatch={(change) => patch(current.id, change)}
                             onBack={() => setView({ name: 'project', id: current.id })}
                             onSelectClip={(clipId) => setView({ name: 'editor', id: current.id, clipId })}
                             onAttach={(f) => attachVideo(current.id, f)}

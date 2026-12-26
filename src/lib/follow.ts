@@ -114,8 +114,8 @@ function mainFace(looks: Look[], cam?: Rect): (Face | null)[] | null {
     return seen.length >= Math.max(2, looks.length * 0.2) && sure >= 0.42 ? faces : null;
 }
 
-/** Looks at these stretches of the video; null when nobody is there. */
-async function findPerson(v: HTMLVideoElement, spans: Span[], cam: Rect | undefined, onProgress: (r: number) => void, budgetMs: number): Promise<TrackPoint[] | null> {
+/** Looks at these stretches of the video; `track` is null when nobody is there. `looked`: how far it came. */
+async function findPerson(v: HTMLVideoElement, spans: Span[], cam: Rect | undefined, onProgress: (r: number) => void, budgetMs: number): Promise<{ track: TrackPoint[] | null; looked: Span[] }> {
     const det = await getLooseDetector();
     const total = spans.reduce((a, [s, e]) => a + e - s, 0);
     const step = Math.max(0.4, total / 90);
@@ -124,30 +124,41 @@ async function findPerson(v: HTMLVideoElement, spans: Span[], cam: Rect | undefi
     const began = performance.now();
     let misses = 0;
     let done = 0;
+    let stopped = false;
+    const looked: Span[] = [];
     for (const [a, b] of spans) {
         const n = Math.max(1, Math.round((b - a) / step));
+        let upTo = a;
         for (let i = 0; i <= n; i++) {
-            if (performance.now() - began > budgetMs || misses >= 4) break;
+            stopped = performance.now() - began > budgetMs || misses >= 4;
+            if (stopped) break;
             const t = Math.min(a + ((b - a) * i) / n, b - 0.03);
             if (!(await seek(v, t))) {
                 misses++;
                 continue;
             }
             misses = 0;
+            upTo = t;
             looks.push({ t, cut: i === 0, faces: look(v, det, cv, cam) });
             onProgress((done + t - a) / total);
         }
         done += b - a;
+        // out of time, or the rest of this stretch can't be read: that is left for next time
+        if (!stopped && misses < 4) looked.push([a, b]);
+        else if (upTo - a > NEAR) looked.push([a, upTo]);
+        if (stopped && misses < 4) break;
+        misses = 0;
     }
-    if (!looks.length) throw new Error('The video could not be read.');
+    if (!looks.length || !looked.length) throw new Error('The video could not be read.');
     const faces = mainFace(looks, cam);
-    if (!faces) return null;
+    if (!faces) return { track: null, looked };
     // moments without a face (turned away): stay where it was, or already be where it appears
     let last = faces.find((f) => f)!;
-    return faces.map((f, i) => {
+    const track = faces.map((f, i) => {
         if (f) last = f;
         return { t: looks[i].t, x: last.x, y: last.y, s: last.s };
     });
+    return { track, looked };
 }
 
 /**
@@ -163,9 +174,24 @@ export async function followClip(source: string | HTMLVideoElement, clip: Clip, 
     if (!spans.length) return { track: clip.track, trackFor: clip.trackFor, trackKind: clip.trackKind };
     const v = typeof source === 'string' ? await openVideo(source) : source;
     try {
-        const found = await findPerson(v, spans, style.facecam, opts.onProgress ?? (() => {}), opts.budgetMs ?? 90_000);
-        if (more) return { track: [...clip.track!, ...(found ?? [])].sort((a, b) => a.t - b.t), trackFor: joined([...(clip.trackFor ?? []), ...spans]), trackKind: 'face' };
-        if (found) return { track: found, trackFor: all, trackKind: 'face' };
+        let left = spans;
+        let seen: Span[] = [];
+        // nobody in the part it had time for: they may still come later in the clip
+        for (let round = 0; round < 4 && left.length; round++) {
+            const r = await findPerson(v, left, style.facecam, opts.onProgress ?? (() => {}), opts.budgetMs ?? 90_000).catch((e) => {
+                if (!seen.length) throw e;
+                return null;
+            });
+            if (!r) break;
+            seen = joined([...seen, ...r.looked]);
+            // only what was really looked at is remembered, so the rest is searched next time
+            if (more) return { track: [...clip.track!, ...(r.track ?? [])].sort((a, b) => a.t - b.t), trackFor: joined([...(clip.trackFor ?? []), ...seen]), trackKind: 'face' };
+            if (r.track) return { track: r.track, trackFor: seen, trackKind: 'face' };
+            left = left.flatMap(([a, b]): Span[] => {
+                const last = Math.max(a, ...seen.filter((s) => s[0] < b && s[1] > a).map((s) => s[1]));
+                return b - last > NEAR ? [[last, b]] : [];
+            });
+        }
         // nobody there: the camera follows what moves
         const moves: TrackPoint[] = [];
         for (const [start, end] of all) moves.push(...(await analyseAction(v, { ...clip, start, end }, { ...style, layout: 'auto' })));

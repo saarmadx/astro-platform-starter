@@ -64,6 +64,19 @@ const seg = (id, start, end, layout) => ({ id, start, end, ...(layout ? { layout
     await step('nobody there', async () => {
         await home(); await edit('Project nobody'); await page.locator('button:has-text("Follow face")').first().click(); const say = await found(); check('without a face it follows the movement, and says so', /movement/.test(say), say);
     });
+    await step('a search that runs out of time', async () => {
+        await page.evaluate(() => { document.querySelector('#late')?.remove(); const i = document.createElement('input'); i.type = 'file'; i.id = 'late'; document.body.append(i); }); await page.setInputFiles('#late', V);
+        const r = await page.evaluate(async () => {
+            const f = await import('/src/lib/follow.ts'); const url = URL.createObjectURL(document.querySelector('#late').files[0]); const style = { aspect: '9:16', layout: 'auto' };
+            // every look takes a while, like a heavy 4K video
+            const draw = CanvasRenderingContext2D.prototype.drawImage; CanvasRenderingContext2D.prototype.drawImage = function (...a) { if (a[0] instanceof HTMLVideoElement) { const till = performance.now() + 60; while (performance.now() < till); } return draw.apply(this, a); };
+            let c = { id: 'x', start: 0, end: 13 }; const got = await f.followClip(url, c, style, { budgetMs: 2500 }); const first = got.trackFor; c = { ...c, ...got }; const left = f.followMissing(c, style);
+            CanvasRenderingContext2D.prototype.drawImage = draw;
+            for (let i = 0; i < 4 && f.followMissing(c, style).length; i++) c = { ...c, ...(await f.followClip(url, c, style)) };
+            return { first, left, all: f.followMissing(c, style).length === 0, last: Math.max(...c.track.map((p) => p.t)), sorted: c.track.every((p, i) => !i || p.t >= c.track[i - 1].t) };
+        });
+        check('only the part that was looked at counts as searched, the rest follows later', r.first.at(-1)[1] < 12 && r.left.length > 0 && r.all && r.last > 12.5 && r.sorted, JSON.stringify(r));
+    });
     check('no errors on the page', errs.length === 0, errs.slice(0, 2).join(' | '));
     await browser.close(); done();
 })();

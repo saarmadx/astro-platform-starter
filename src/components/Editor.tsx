@@ -13,7 +13,7 @@ import { outputSize } from '../lib/geometry';
 import { DEFAULT_SPEAKER_COLORS, getTemplate, perLine, TEMPLATES, TITLE_FONT } from '../lib/templates';
 import { CutPlayer, nextJump } from '../lib/cutPlayer';
 import { pinned } from '../lib/follow';
-import { useFollow } from '../lib/useFollow';
+import { useFollow, withFound } from '../lib/useFollow';
 import { ensureSegs, keptSegments, outputDuration, removeRanges, segmentsOf, silenceCuts, skipCut, splitIntoParts, toOutputClamped, toSource, withSegs, trimTo } from '../lib/timeline';
 import { titleIdeas } from '../lib/titles';
 import { fixPrompt, parseFixes, replacePhrase } from '../lib/fixwords';
@@ -27,7 +27,7 @@ import { chatStates } from '../lib/chatOverlay';
 import { readObjects, readTexts, readTime } from '../lib/answers';
 import { applyVocab, parseVocab } from '../lib/vocab';
 import { DEFAULT_EXPORT, loadExportPrefs, saveExportPrefs, type ExportPrefs } from '../lib/exportPrefs';
-import { applyFx, currentFx, loadPresets, savePresets, type Preset } from '../lib/presets';
+import { applyFx, currentFx, loadPresets, lookOf, savePresets, type Preset } from '../lib/presets';
 import { Segmented } from './Home';
 import { safeName, saveBlob } from './ProjectView';
 import type { LoadedVideo } from './Studio';
@@ -42,6 +42,8 @@ type Props = {
     video?: LoadedVideo;
     brand: Brand;
     onChange: (p: Project) => void;
+    /** change part of the newest project (for work that takes a while); nothing happens when it was deleted */
+    onPatch: (change: (p: Project) => Project) => Project | undefined;
     onBack: () => void;
     onSelectClip: (id: string) => void;
     onAttach: (f: File) => void;
@@ -64,7 +66,7 @@ const TABS: { id: Tab; label: string; icon: typeof Play }[] = [
 /** one step for Undo: the clip as it was and, when the step changed caption words, the words before and after it */
 type Step = { clip: Clip; words?: { before: Word[]; after: Word[] } };
 
-export default function Editor({ project, clipId, video, brand, onChange, onBack, onSelectClip, onAttach, link, onReconnect, attachError }: Props) {
+export default function Editor({ project, clipId, video, brand, onChange, onPatch, onBack, onSelectClip, onAttach, link, onReconnect, attachError }: Props) {
     const ordered = useMemo(() => [...project.clips].sort((a, b) => b.score - a.score), [project.clips]);
     const clip = project.clips.find((c) => c.id === clipId) ?? ordered[0];
     const idx = ordered.findIndex((c) => c.id === clip?.id);
@@ -125,6 +127,17 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
     // (otherwise the second change is made from an old copy and silently undoes the first)
     const latest = useRef(project);
     latest.current = project;
+    /**
+     * For work that takes a while (searching the video): changes only its own part of the newest project, also when
+     * this page was left or the clips were edited meanwhile. Returns nothing when the project was deleted.
+     */
+    const background = (change: (p: Project) => Project): Project | undefined => {
+        const next = onPatch(change);
+        if (next) latest.current = next;
+        return next;
+    };
+    const clipNow = useRef('');
+    clipNow.current = clip?.id ?? '';
     // the timeline only re-renders when the clip or selection changes: its callbacks never change identity
     const fns = useRef<Record<string, (...a: any[]) => any>>({});
     const tl = useMemo(() => {
@@ -393,9 +406,8 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
     }, [clip?.id, video?.url, Math.floor((clip?.start ?? 0) / 15), Math.ceil((clip?.end ?? 0) / 15)]);
 
     // the follow layout finds the eyes and mouth by itself
-    const follow = useFollow(video?.url, clip, project.style, (id, found) => {
-        latest.current = { ...latest.current, clips: latest.current.clips.map((c) => (c.id === id ? { ...c, ...found } : c)) };
-        onChange(latest.current);
+    const follow = useFollow(video?.url, clip, project.style, (id, found, before) => {
+        background((p) => ({ ...p, clips: p.clips.map((c) => (c.id === id ? withFound(c, found, before) : c)) }));
     });
 
     selectedStickerRef.current = selection?.type === 'sticker' ? selection.i : null;
@@ -483,10 +495,16 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
                 const tr = latest.current.transcript;
                 if (!c || !tr) continue;
                 const r = await makeFaceZooms(v, c, tr.words, tr.energy, latest.current.style, aim);
+                // the clip as it is now can be another one than when the search began
+                let was: Clip | undefined;
+                const next = background((p) => {
+                    was = p.clips.find((x) => x.id === id);
+                    return { ...p, clips: p.clips.map((x) => (x.id === id ? { ...x, zooms: withFaceZooms(x, r.zooms) } : x)) };
+                });
+                if (!next) return;
                 zooms += r.total;
                 found += r.found;
-                if (id === clip.id) remember(c);
-                commit({ ...latest.current, clips: latest.current.clips.map((x) => (x.id === id ? { ...x, zooms: withFaceZooms(x, r.zooms) } : x)) });
+                if (was && id === clipNow.current) remember(was);
             }
             const where = ids.length > 1 ? `${ids.length} clips` : 'this clip';
             setFaceMsg(
@@ -581,31 +599,44 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
         const g = groups[gi];
         if (!g || !project.transcript) return;
         const all = [...project.transcript.words];
+        const shown = new Set(g.map((w) => w.index));
         const first = g[0].index;
         const last = g[g.length - 1].index;
         const start = all[first].start;
         const end = all[last].end;
         const parts = text.trim().split(/\s+/).filter(Boolean);
         const totalChars = parts.reduce((a, w) => a + w.length + 1, 0) || 1;
-        let t = start;
+        // a caption can run across a cut: the new words go in the time that is left, and never inside the cut
+        let kept = keptSegments(clip).map((s) => ({ start: Math.max(s.start, start), end: Math.min(s.end, end) })).filter((s) => s.end - s.start > 0.01);
+        if (!kept.length) kept = [{ start, end }];
+        const total = kept.reduce((a, s) => a + s.end - s.start, 0);
+        let done = 0;
         const fresh: Word[] = parts.map((w) => {
-            const d = ((end - start) * (w.length + 1)) / totalChars;
-            const word = { text: w, start: t, end: t + d };
-            t += d;
+            const d = (total * (w.length + 1)) / totalChars;
+            // the piece its middle falls in
+            let at = 0;
+            let k = 0;
+            while (k + 1 < kept.length && done + d / 2 > at + kept[k].end - kept[k].start) at += kept[k].end - kept[k++].start;
+            const s = kept[k];
+            const from = Math.max(s.start, Math.min(s.end - 0.01, s.start + done - at));
+            const word = { text: w, start: from, end: Math.max(from + 0.01, Math.min(s.end, s.start + done + d - at)) };
+            done += d;
             return word;
         });
-        all.splice(first, last - first + 1, ...fresh);
+        // words hidden in the cut stay, so they are back when the cut is restored
+        const hidden = all.slice(first, last + 1).filter((_, i) => !shown.has(first + i));
+        all.splice(first, last - first + 1, ...[...fresh, ...hidden].sort((a, b) => a.start - b.start));
         setWords(all);
     }
 
     function removeSilences() {
-        const found = silenceCuts(clip, words);
+        const found = silenceCuts(clip, words, events);
         if (!found.length) {
-            setBusy('No pauses long enough to remove.');
+            setBusy('No pauses long enough to remove (laughs and action always stay).');
             setTimeout(() => setBusy(''), 2000);
             return;
         }
-        editClip(withSegs(clip, removeRanges(segmentsOf(clip), found)));
+        editClip({ ...withSegs(clip, removeRanges(segmentsOf(clip), found)), jumpCuts: true });
         setBusy(`Removed ${found.length} pause${found.length > 1 ? 's' : ''}.`);
         setTimeout(() => setBusy(''), 2500);
     }
@@ -627,7 +658,7 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
                 if (!c) continue;
                 if (ids.length > 1) setBusy(`Finding the action: clip ${k + 1} of ${ids.length}…`);
                 const track = await analyseAction(v, c, latest.current.style);
-                commit({ ...latest.current, clips: latest.current.clips.map((x) => (x.id === c.id ? { ...x, actionTrack: track } : x)) });
+                if (!background((p) => ({ ...p, clips: p.clips.map((x) => (x.id === c.id ? { ...x, actionTrack: track } : x)) }))) return;
             }
             setBusy('The gameplay now follows the action.');
         } catch {
@@ -646,8 +677,15 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
         setBusy('Looking for the facecam…');
         try {
             const r = await detectFacecam(video.url, project.duration);
-            // keep the layout when it already shows the facecam
-            if (r) setStyle(usesLayout(hasFacecam) ? { facecam: r } : { facecam: r, layout: 'split' });
+            if (r) {
+                const next = background((p) => {
+                    // keep the layout when it already shows the facecam
+                    const c = p.clips.find((x) => x.id === clip.id);
+                    const shown = hasFacecam(p.style.layout) || (!!c && segmentsOf(c).some((sg) => sg.layout && hasFacecam(sg.layout)));
+                    return { ...p, style: shown ? { ...p.style, facecam: r } : { ...p.style, facecam: r, layout: 'split' } };
+                });
+                if (next) saveStylePrefs(next.style);
+            }
             setBusy(r ? 'Facecam found.' : 'No facecam found. Drag the box over it yourself.');
         } catch {
             setBusy('Could not search the video.');
@@ -1088,10 +1126,10 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
                                 </div>
                                 <div className="flex flex-col gap-2 rounded-xl bg-white/[0.04] p-3">
                                     <p className="text-sm font-semibold">Jump cuts</p>
-                                    <p className="text-xs text-muted">Removes pauses between words so the clip moves faster. Each kept piece becomes its own part in the timeline. Undo with Ctrl+Z.</p>
+                                    <p className="text-xs text-muted">Removes pauses between words so the clip moves faster. Laughs, screams and action stay. Each kept piece becomes its own part in the timeline. Undo with Ctrl+Z.</p>
                                     <div className="flex gap-2">
                                         <button className="tl-btn" onClick={removeSilences}>⏩ Remove silences</button>
-                                        {segmentsOf(clip).length > 1 && <button className="tl-btn" onClick={() => editClip(withSegs(clip, [{ ...segmentsOf(clip)[0], start: clip.start, end: clip.end }]))}>Restore everything</button>}
+                                        {segmentsOf(clip).length > 1 && <button className="tl-btn" onClick={() => editClip({ ...withSegs(clip, [{ ...segmentsOf(clip)[0], start: clip.start, end: clip.end }]), jumpCuts: false })}>Restore everything</button>}
                                     </div>
                                 </div>
                                 <div className="flex flex-col gap-2 rounded-xl bg-white/[0.04] p-3">
@@ -1266,7 +1304,7 @@ export default function Editor({ project, clipId, video, brand, onChange, onBack
                             </>
                         )}
 
-                        {tab === 'thumbnail' && <ThumbnailMaker video={videoRef.current} clip={clip} style={style} events={events} onSeek={seek} />}
+                        {tab === 'thumbnail' && <ThumbnailMaker key={clip.id} video={videoRef.current} clip={clip} style={style} events={events} onSeek={seek} />}
 
                         {tab === 'export' && (
                             <>
@@ -1757,7 +1795,7 @@ function PresetsPanel({ project, clip, events, words, onChange }: { project: Pro
                     className="tl-btn"
                     disabled={!name.trim()}
                     onClick={() => {
-                        const next = [...presets.filter((p) => p.name !== name.trim()), { name: name.trim(), style: project.style, fx: currentFx(clip) }];
+                        const next = [...presets.filter((p) => p.name !== name.trim()), { name: name.trim(), style: lookOf(project.style), fx: currentFx(clip) }];
                         setPresets(next);
                         savePresets(next);
                         setName('');

@@ -133,9 +133,13 @@ export function styleAt(clip: Clip, style: StyleSettings, t: number): StyleSetti
     return { ...style, layout: (s.layout ?? style.layout) as Layout, cropX: s.cropX ?? style.cropX, splitRatio: s.splitRatio ?? style.splitRatio };
 }
 
-/** Gaps between words longer than `minGap` (keeping a little breathing room), for jump cuts. */
-export function silenceCuts(clip: Clip, words: Word[], minGap = 0.7, pad = 0.15): Span[] {
+/**
+ * Gaps between words longer than `minGap` (keeping a little breathing room), for jump cuts. Captions don't
+ * hold laughs, screams or game action, so stretches where one of the `events` happens always stay.
+ */
+export function silenceCuts(clip: Clip, words: Word[], events: Span[] = [], minGap = 0.7, pad = 0.15): Span[] {
     const inside = words.filter((w) => w.end > clip.start && w.start < clip.end).sort((a, b) => a.start - b.start);
+    if (!inside.length) return []; // nobody talks: the clip is about something else
     const cuts: Span[] = [];
     let prevEnd = clip.start;
     for (const w of inside) {
@@ -143,7 +147,13 @@ export function silenceCuts(clip: Clip, words: Word[], minGap = 0.7, pad = 0.15)
         prevEnd = Math.max(prevEnd, w.end);
     }
     if (clip.end - prevEnd > minGap + 0.5) cuts.push({ start: prevEnd + pad + 0.4, end: clip.end });
-    return cuts.filter((c) => c.end - c.start > 0.2);
+    let left = cuts;
+    for (const e of events) {
+        const from = e.start - 0.2;
+        const to = e.end + 0.3;
+        left = left.flatMap((c) => (to <= c.start || from >= c.end ? [c] : [{ start: c.start, end: from }, { start: to, end: c.end }].filter((x) => x.end > x.start)));
+    }
+    return left.filter((c) => c.end - c.start > 0.2);
 }
 
 /** Removes source ranges from the parts (keeping each part's layout), e.g. for jump cuts. */

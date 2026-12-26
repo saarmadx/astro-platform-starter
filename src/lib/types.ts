@@ -75,6 +75,8 @@ export type Clip = {
     stickers?: Sticker[];
     /** timeline markers (absolute source times) */
     markers?: number[];
+    /** the silences were removed (so other clips can get the same), not just split by hand */
+    jumpCuts?: boolean;
     /** an effect (and optional sound) at every cut between parts */
     transition?: { kind: 'none' | 'flash' | 'shake' | 'zoom'; sound?: SfxKind | null };
     /** translated captions, one line per caption block (absolute source times) */

@@ -38,6 +38,10 @@ type Engine = {
 const ENGINE_JOBS = 15;
 const pool: (Engine | undefined)[] = [];
 let progressListener: (() => void) | null = null;
+/** Reading the sound for captions has an engine of its own, so it never gets in the way of an export. */
+const AUDIO_ENGINE = 8; // render engines are 0 to 3
+let audioListener: (() => void) | null = null;
+const heardFrom = (index: number) => (index === AUDIO_ENGINE ? audioListener : progressListener)?.();
 const INPUT_DIR = '/input';
 
 /** How many engines to run at once (leave one core for the page itself). */
@@ -108,7 +112,7 @@ async function startEngine(ff: FFmpeg, index: number): Promise<FFmpeg> {
         // ffmpeg's own number is relative to the whole source file, which is useless for a piece
         // of a long video; render jobs track their real progress from the log instead
         if (e && !e.expected) e.progress = Math.min(1, Math.max(0, progress));
-        progressListener?.();
+        heardFrom(index);
     });
     ff.on('log', ({ message }) => {
         const e = pool[index];
@@ -116,7 +120,7 @@ async function startEngine(ff: FFmpeg, index: number): Promise<FFmpeg> {
         const m = e?.expected ? message.match(/time=\s*(\d+):(\d+):(\d+(?:\.\d+)?)/) : null;
         if (e && m) {
             e.progress = Math.min(0.99, Math.max(0, (+m[1] * 3600 + +m[2] * 60 + +m[3]) / e.expected));
-            progressListener?.();
+            heardFrom(index);
         }
         if ((globalThis as { __clipsmithDebug?: boolean }).__clipsmithDebug) console.log(`[ffmpeg ${index}]`, message);
     });
@@ -174,6 +178,13 @@ function engineAt(i: number): Engine {
 async function freshen(i: number) {
     const e = pool[i];
     if (!e || e.uses < ENGINE_JOBS || e.active > 0) return;
+    await dropEngine(i);
+}
+
+/** Stop an engine; the next job gets a fresh one. */
+async function dropEngine(i: number) {
+    const e = pool[i];
+    if (!e) return;
     pool[i] = undefined;
     try {
         (await e.ff).terminate();
@@ -210,11 +221,30 @@ export const CHUNK_SECONDS = 600;
  *  service gets a small MP3 to upload. */
 const audioCodec = (lossless: boolean) => (lossless ? ['-c:a', 'flac'] : ['-b:a', '32k']);
 
+// one piece at a time, also when two videos are captioned at once
+let audioChain: Promise<unknown> = Promise.resolve();
+function audioTurn<T>(job: () => Promise<T>): Promise<T> {
+    const run = audioChain.then(job);
+    audioChain = run.catch(() => undefined);
+    return run;
+}
+/** Everything is read: give the engine's memory back. */
+const closeAudio = () => audioTurn(() => dropEngine(AUDIO_ENGINE));
+
 /** One stretch of the video's sound. If the engine freezes, a fresh one tries once more. */
-async function audioPiece(file: File, start: number, seconds: number, lossless: boolean): Promise<Blob> {
+const audioPiece = (file: File, start: number, seconds: number, lossless: boolean, onProgress?: (ratio: number) => void): Promise<Blob> =>
+    audioTurn(async () => {
+        audioListener = onProgress ? () => onProgress(pool[AUDIO_ENGINE]?.progress ?? 0) : null;
+        try {
+            return await audioPieceNow(file, start, seconds, lossless);
+        } finally {
+            audioListener = null;
+        }
+    });
+async function audioPieceNow(file: File, start: number, seconds: number, lossless: boolean): Promise<Blob> {
     for (let attempt = 1; ; attempt++) {
         try {
-            const { ff, input } = await mountOn(0, file);
+            const { ff, input } = await mountOn(AUDIO_ENGINE, file);
             const out = `/piece.${lossless ? 'flac' : 'mp3'}`;
             const code = await ff.exec(['-ss', String(start), '-t', String(seconds), '-i', input, '-vn', '-ac', '1', '-ar', '16000', ...audioCodec(lossless), '-y', out]);
             if (code !== 0) throw await audioError(file);
@@ -234,16 +264,20 @@ export async function extractAudioChunks(
     onProgress: (ratio: number) => void,
     chunkSeconds = CHUNK_SECONDS,
     pad = 0,
-    lossless = false
+    lossless = false,
+    isCancelled: () => boolean = () => false
 ): Promise<{ offset: number; blob: Blob }[]> {
     const count = Math.max(1, Math.ceil(duration / chunkSeconds));
     const chunks: { offset: number; blob: Blob }[] = [];
-    for (let i = 0; i < count; i++) {
-        const offset = Math.max(0, i * chunkSeconds - pad);
-        progressListener = () => onProgress((i + (pool[0]?.progress ?? 0)) / count);
-        chunks.push({ offset, blob: await audioPiece(file, offset, chunkSeconds + pad + (i * chunkSeconds - offset), lossless) });
+    try {
+        for (let i = 0; i < count; i++) {
+            if (isCancelled()) throw new Error('cancelled');
+            const offset = Math.max(0, i * chunkSeconds - pad);
+            chunks.push({ offset, blob: await audioPiece(file, offset, chunkSeconds + pad + (i * chunkSeconds - offset), lossless, (r) => onProgress((i + r) / count)) });
+        }
+    } finally {
+        void closeAudio();
     }
-    progressListener = null;
     onProgress(1);
     return chunks;
 }
@@ -251,10 +285,14 @@ export async function extractAudioChunks(
 /** Audio of chosen stretches only (e.g. the clips), as 16 kHz mono mp3 pieces. */
 export async function extractAudioRanges(file: File, ranges: { start: number; end: number }[], onProgress: (ratio: number) => void): Promise<{ offset: number; blob: Blob }[]> {
     const out: { offset: number; blob: Blob }[] = [];
-    for (let i = 0; i < ranges.length; i++) {
-        const r = ranges[i];
-        onProgress(i / ranges.length);
-        out.push({ offset: r.start, blob: await audioPiece(file, r.start, r.end - r.start, true) });
+    try {
+        for (let i = 0; i < ranges.length; i++) {
+            const r = ranges[i];
+            onProgress(i / ranges.length);
+            out.push({ offset: r.start, blob: await audioPiece(file, r.start, r.end - r.start, true) });
+        }
+    } finally {
+        void closeAudio();
     }
     onProgress(1);
     return out;
@@ -323,24 +361,41 @@ function dataUrlBytes(url: string): Uint8Array {
 const audioCache = new WeakMap<File, boolean>();
 
 /** Does the video have a sound track? (read from ffmpeg's log) */
-async function hasAudio(file: File): Promise<boolean> {
+async function hasAudio(file: File, engine = 0): Promise<boolean> {
     const known = audioCache.get(file);
     if (known !== undefined) return known;
-    const { ff, input } = await mountOn(0, file);
-    let found = false;
-    const onLog = ({ message }: { message: string }) => {
-        if (/Stream #.*Audio:/.test(message)) found = true;
-    };
-    ff.on('log', onLog);
-    await ff.exec(['-hide_banner', '-i', input, '-t', '0.01', '-f', 'null', '-']).catch(() => 0);
-    ff.off('log', onLog);
-    audioCache.set(file, found);
-    return found;
+    for (let attempt = 1; attempt <= 2; attempt++) {
+        let sound = false;
+        let picture = false;
+        try {
+            const { ff, input } = await mountOn(engine, file);
+            const onLog = ({ message }: { message: string }) => {
+                if (/Stream #.*Audio:/.test(message)) sound = true;
+                if (/Stream #.*Video:/.test(message)) picture = true;
+            };
+            ff.on('log', onLog);
+            try {
+                await ff.exec(['-hide_banner', '-i', input, '-t', '0.01', '-f', 'null', '-']);
+            } finally {
+                ff.off('log', onLog);
+            }
+        } catch {
+            /* the engine crashed or froze; what it said before that still counts */
+        }
+        // it got as far as listing what is in the file: that is a real answer, worth remembering
+        if (sound || picture) {
+            audioCache.set(file, sound);
+            return sound;
+        }
+        await dropEngine(engine); // try once more on a fresh one
+    }
+    // never guess "no sound": that would make silent exports
+    throw new Error('Could not check the sound of this video. Please try again.');
 }
 
 /** Why the sound could not be read, in plain words. */
 async function audioError(file: File): Promise<Error> {
-    const sound = await hasAudio(file).catch(() => true);
+    const sound = await hasAudio(file, AUDIO_ENGINE).catch(() => true);
     return new Error(sound ? 'Could not read the audio track. Is this a valid video file?' : 'This video has no sound. Ocean Flow finds clips and makes captions from the sound, so record it with audio on (in OBS: check that Desktop Audio and Mic are not muted).');
 }
 
@@ -468,7 +523,7 @@ function layout(
      * source this picture shows (after cropping to fill), so a zoom aimed at a point (the eyes)
      * can be centred on it; `fitMap` is used instead for the "fit" layout.
      */
-    const zp = (w: number, h: number, region: 'main' | 'cam' = 'main', area?: Box, fitMap?: (px: number, py: number) => [number, number], canShake = true) => {
+    const zp = (w: number, h: number, region: 'main' | 'cam' = 'main', area?: (z: PieceZoom) => Box, fitMap?: (px: number, py: number) => [number, number], canShake = true) => {
         const ft = `in/${FPS}`;
         const mine = zooms.filter((z) => {
             const t = zoomTarget(z, style);
@@ -480,8 +535,14 @@ function layout(
         let zexpr = '1';
         let xexpr = 'iw/2-(iw/zoom/2)';
         let yexpr = 'ih/2-(ih/zoom/2)';
-        for (const z of mine) {
+        // where zooms overlap the first one wins, like in the preview: so it is wrapped around the others last.
+        // (Also when it zooms the other picture: then this one stays as it is.)
+        for (const z of mine.length ? [...zooms].reverse() : []) {
             const on = `between(${ft},${z.start.toFixed(2)},${z.end.toFixed(2)})`;
+            if (!mine.includes(z)) {
+                zexpr = `if(${on},1,${zexpr})`;
+                continue;
+            }
             const sc = z.ease ? `(1+${(z.scale - 1).toFixed(3)}*(3-2*min(1,max(0,(${ft}-${z.start.toFixed(2)})/${z.ease.toFixed(2)})))*pow(min(1,max(0,(${ft}-${z.start.toFixed(2)})/${z.ease.toFixed(2)})),2))` : z.scale.toFixed(3);
             zexpr = `if(${on},${sc},${zexpr})`;
             if (z.fx !== undefined && z.fy !== undefined && (area || fitMap)) {
@@ -489,8 +550,9 @@ function layout(
                 let ly: number;
                 if (fitMap) [lx, ly] = fitMap(z.fx * vw, z.fy * vh);
                 else {
-                    lx = (z.fx * vw - area!.x) / area!.w;
-                    ly = (z.fy * vh - area!.y) / area!.h;
+                    const box = area!(z);
+                    lx = (z.fx * vw - box.x) / box.w;
+                    ly = (z.fy * vh - box.y) / box.h;
                 }
                 lx = Math.min(1, Math.max(0, lx));
                 ly = Math.min(1, Math.max(0, ly));
@@ -503,13 +565,9 @@ function layout(
         const jy = shake ? `+if(${shake},ih*0.022*cos(in*3.1),0)` : '';
         return `,zoompan=z='${zz}':x='max(0,min(iw-iw/zoom,${xexpr}${jx}))':y='max(0,min(ih-ih/zoom,${yexpr}${jy}))':d=1:s=${w}x${h}:fps=${FPS}`;
     };
-    // where the "follow speaker" crop sits in the middle of this piece (for aiming zooms)
-    const midCropX = (maxX: number) => {
-        if (!cropPoints.length) return maxX * style.cropX;
-        const mid = zooms.length ? (zooms[0].start + zooms[0].end) / 2 : 0;
-        return posAt(cropPoints, mid) * maxX;
-    };
-    const midCropY = (maxY: number) => posAt(cropPoints, zooms.length ? (zooms[0].start + zooms[0].end) / 2 : 0, 'y') * maxY;
+    // where the moving crop sits in the middle of a zoom (for aiming that zoom)
+    const midCropX = (maxX: number, z: PieceZoom) => (cropPoints.length ? posAt(cropPoints, (z.start + z.end) / 2) : style.cropX) * maxX;
+    const midCropY = (maxY: number, z: PieceZoom) => posAt(cropPoints, (z.start + z.end) / 2, 'y') * maxY;
     const comp = composition(style, W, H, vw, vh);
     if (style.layout === 'fit') {
         g.push(`[${v}]split[fa][fb]`);
@@ -526,9 +584,9 @@ function layout(
         const gw = even(Math.min(vw, vh * ar));
         const gh = even(Math.min(vh, vw / ar));
         g.push(`[${v}]split[fa][fb]`);
-        g.push(`[fa]crop=${even(fc.w * vw)}:${even(fc.h * vh)}:${Math.round(fc.x * vw)}:${Math.round(fc.y * vh)},scale=${W}:${TH}:force_original_aspect_ratio=increase,crop=${W}:${TH},setsar=1${zp(W, TH, 'cam', coverBox({ x: Math.round(fc.x * vw), y: Math.round(fc.y * vh), w: even(fc.w * vw), h: even(fc.h * vh) }, W / TH))}[top]`);
+        g.push(`[fa]crop=${even(fc.w * vw)}:${even(fc.h * vh)}:${Math.round(fc.x * vw)}:${Math.round(fc.y * vh)},scale=${W}:${TH}:force_original_aspect_ratio=increase,crop=${W}:${TH},setsar=1${zp(W, TH, 'cam', () => coverBox({ x: Math.round(fc.x * vw), y: Math.round(fc.y * vh), w: even(fc.w * vw), h: even(fc.h * vh) }, W / TH))}[top]`);
         // the gameplay window stays put, or slides with the action
-        g.push(`[fb]crop=w=${gw}:h=${gh}:x='${cropExpr(cropPoints, Math.max(0, vw - gw))}':y=${Math.round((vh - gh) / 2)},scale=${W}:${BH}:force_original_aspect_ratio=increase,crop=${W}:${BH},setsar=1${zp(W, BH, 'main', coverBox({ x: midCropX(Math.max(0, vw - gw)), y: Math.round((vh - gh) / 2), w: gw, h: gh }, W / BH))}[bot]`);
+        g.push(`[fb]crop=w=${gw}:h=${gh}:x='${cropExpr(cropPoints, Math.max(0, vw - gw))}':y=${Math.round((vh - gh) / 2)},scale=${W}:${BH}:force_original_aspect_ratio=increase,crop=${W}:${BH},setsar=1${zp(W, BH, 'main', (z) => coverBox({ x: midCropX(Math.max(0, vw - gw), z), y: Math.round((vh - gh) / 2), w: gw, h: gh }, W / BH))}[bot]`);
         g.push(`[top][bot]vstack=inputs=2,drawbox=x=0:y=${TH - 2}:w=${W}:h=4:color=black:t=fill[v0]`);
     } else if (style.layout === 'pip') {
         // full gameplay with the facecam in a round (or rounded) bubble with a white rim
@@ -538,8 +596,8 @@ function layout(
         const mask = addInput('/pipmask.png');
         const rim = addInput('/piprim.png');
         g.push(`[${v}]split[fa][fb]`);
-        g.push(`[fb]crop=w=${even(cw)}:h=${even(ch)}:x='${cropExpr(cropPoints, Math.max(0, vw - cw))}':y=${Math.round(y)},scale=${W}:${H}:flags=bicubic,setsar=1${zp(W, H, 'main', { x: midCropX(Math.max(0, vw - cw)), y: Math.round(y), w: even(cw), h: even(ch) })}[bg]`);
-        g.push(`[fa]crop=${even(fc.w * vw)}:${even(fc.h * vh)}:${Math.round(fc.x * vw)}:${Math.round(fc.y * vh)},scale=${b.s}:${b.s}:force_original_aspect_ratio=increase,crop=${b.s}:${b.s},setsar=1${zp(b.s, b.s, 'cam', coverBox({ x: Math.round(fc.x * vw), y: Math.round(fc.y * vh), w: even(fc.w * vw), h: even(fc.h * vh) }, 1))},format=yuva420p[pc]`);
+        g.push(`[fb]crop=w=${even(cw)}:h=${even(ch)}:x='${cropExpr(cropPoints, Math.max(0, vw - cw))}':y=${Math.round(y)},scale=${W}:${H}:flags=bicubic,setsar=1${zp(W, H, 'main', (z) => ({ x: midCropX(Math.max(0, vw - cw), z), y: Math.round(y), w: even(cw), h: even(ch) }))}[bg]`);
+        g.push(`[fa]crop=${even(fc.w * vw)}:${even(fc.h * vh)}:${Math.round(fc.x * vw)}:${Math.round(fc.y * vh)},scale=${b.s}:${b.s}:force_original_aspect_ratio=increase,crop=${b.s}:${b.s},setsar=1${zp(b.s, b.s, 'cam', () => coverBox({ x: Math.round(fc.x * vw), y: Math.round(fc.y * vh), w: even(fc.w * vw), h: even(fc.h * vh) }, 1))},format=yuva420p[pc]`);
         g.push(`[${mask}]format=gray,scale=${b.s}:${b.s}[pm]`);
         g.push(`[pc][pm]alphamerge[pa]`);
         g.push(`[pa][${rim}]overlay=0:0:shortest=1[pip]`);
@@ -555,21 +613,21 @@ function layout(
             const b = p.box;
             const ar = b.w / b.h;
             let from: string;
-            let area: Box;
+            let area: (z: PieceZoom) => Box;
             if (p.kind === 'whole') {
                 from = `scale=${b.w}:${b.h}:flags=bicubic`;
-                area = { x: 0, y: 0, w: vw, h: vh };
+                area = () => ({ x: 0, y: 0, w: vw, h: vh });
             } else if (p.kind === 'cam') {
                 const c = camBox(style, vw, vh);
                 from = `crop=${c.w}:${c.h}:${c.x}:${c.y},scale=${b.w}:${b.h}:force_original_aspect_ratio=increase,crop=${b.w}:${b.h}`;
-                area = coverBox(c, ar);
+                area = () => coverBox(c, ar);
             } else {
                 const gw = even(Math.min(vw, vh * ar));
                 const gh = even(Math.min(vh, vw / ar));
                 const maxX = Math.max(0, vw - gw);
                 const y = Math.round((vh - gh) / 2);
                 from = `crop=w=${gw}:h=${gh}:x='${cropExpr(cropPoints, maxX)}':y=${y},scale=${b.w}:${b.h}:force_original_aspect_ratio=increase:flags=bicubic,crop=${b.w}:${b.h}`;
-                area = coverBox({ x: midCropX(maxX), y, w: gw, h: gh }, ar);
+                area = (z) => coverBox({ x: midCropX(maxX, z), y, w: gw, h: gh }, ar);
             }
             const move = p.zoom === 'still' ? '' : zp(b.w, b.h, p.zoom, area, undefined, false);
             // with no blurred copy behind them, the first picture is the ground the others are laid on
@@ -591,7 +649,7 @@ function layout(
         g.push(`[${on}]${seams}setsar=1${whole}[v0]`);
     } else {
         const { cw, ch } = frameWindow(o.clip, style, vw, vh, at);
-        g.push(`[${v}]${movingCrop(cropPoints, vw, vh, cw, ch, W, H)},setsar=1${zp(W, H, 'main', { x: midCropX(Math.max(0, vw - cw)), y: midCropY(Math.max(0, vh - ch)), w: cw, h: ch })}[v0]`);
+        g.push(`[${v}]${movingCrop(cropPoints, vw, vh, cw, ch, W, H)},setsar=1${zp(W, H, 'main', (z) => ({ x: midCropX(Math.max(0, vw - cw), z), y: midCropY(Math.max(0, vh - ch), z), w: cw, h: ch }))}[v0]`);
     }
     return 'v0';
 }
@@ -942,7 +1000,9 @@ async function withFollow(o: RenderOptions): Promise<RenderOptions> {
     if (!followMissing(o.clip, o.style).length) return o;
     const url = URL.createObjectURL(o.file);
     try {
-        return { ...o, clip: { ...o.clip, ...(await followClip(url, o.clip, o.style)) } };
+        // a long clip may need more than one go
+        for (let i = 0; i < 4 && followMissing(o.clip, o.style).length; i++) o = { ...o, clip: { ...o.clip, ...(await followClip(url, o.clip, o.style)) } };
+        return o;
     } catch {
         return o; // stays in the middle
     } finally {

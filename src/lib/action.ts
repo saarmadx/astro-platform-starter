@@ -85,9 +85,10 @@ export async function analyseAction(v: HTMLVideoElement, clip: Clip, style: Styl
         const far = Math.abs(med[i] - cur) > 0.12;
         const stays = i + 1 < med.length ? Math.abs(med[i + 1] - cur) > 0.12 : true;
         if (far && stays) {
-            track.push({ t: raw[i].t - step, x: cur });
+            // two moves in a row: never go back before the end of the last slide
+            track.push({ t: Math.max(track[track.length - 1].t, raw[i].t - step), x: cur });
             cur = (med[i] + (med[i + 1] ?? med[i])) / 2;
-            track.push({ t: raw[i].t + 0.4, x: cur }); // a quick, smooth slide
+            track.push({ t: Math.min(clip.end, raw[i].t + 0.4), x: cur }); // a quick, smooth slide
         }
     }
     track.push({ t: clip.end, x: cur });

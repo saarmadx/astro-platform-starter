@@ -10,11 +10,18 @@ export function wordsInRange(words: Word[], start: number, end: number): Word[] 
     return words.filter((w) => w.end > start && w.start < end);
 }
 
-/** Group words into short caption lines, breaking early at punctuation. */
-export function groupWords<T extends Word>(words: T[], perLine: number): T[][] {
+/** A pause this long (seconds) always starts a new caption, so words never show long before they are said. */
+const PAUSE = 0.9;
+
+/** Group words into short caption lines, breaking early at punctuation and at pauses. */
+export function groupWords<T extends Word & { afterPause?: boolean }>(words: T[], perLine: number): T[][] {
     const groups: T[][] = [];
     let cur: T[] = [];
     for (const w of words) {
+        if (cur.length && w.afterPause) {
+            groups.push(cur);
+            cur = [];
+        }
         cur.push(w);
         if (cur.length >= perLine || /[.!?,;:]$/.test(w.text)) {
             groups.push(cur);
@@ -87,7 +94,7 @@ export function speakerAt(speakers: { t: number; speaker: number }[] | undefined
 }
 
 /** A caption word ready to draw: censored, coloured by speaker, flagged as keyword. */
-export type DWord = Word & { kw: boolean; color: string; index: number };
+export type DWord = Word & { kw: boolean; color: string; index: number; /** said after a pause (in the video itself, so the preview and the export agree) */ afterPause?: boolean };
 
 /**
  * Words to caption for a clip. Cut parts are dropped. With output=true, times are moved
@@ -98,6 +105,7 @@ export function displayWords(words: Word[], clip: Clip, style: StyleSettings, sp
     const colors = style.speakerColors ?? DEFAULT_SPEAKER_COLORS;
     const segs = keptSegments(clip);
     const out: DWord[] = [];
+    let said = Infinity; // when the last shown word ended
     for (let index = 0; index < words.length; index++) {
         const w = words[index];
         if (!(w.end > clip.start && w.start < clip.end)) continue;
@@ -108,7 +116,8 @@ export function displayWords(words: Word[], clip: Clip, style: StyleSettings, sp
         const text = style.censor && style.censor !== 'off' ? censorText(w.text) : w.text;
         const start = output ? toOutputClamped(clip, w.start, segs) : w.start;
         const end = output ? toOutputClamped(clip, w.end, segs) : w.end;
-        out.push({ text, start, end: Math.max(end, start + 0.05), kw: style.keywordHighlight && isKeyword(clip, w), color, index });
+        out.push({ text, start, end: Math.max(end, start + 0.05), kw: style.keywordHighlight && isKeyword(clip, w), color, index, afterPause: w.start - said > PAUSE });
+        said = w.end;
     }
     return out;
 }

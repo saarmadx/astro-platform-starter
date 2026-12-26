@@ -30,9 +30,15 @@ export async function transcribeVideo(
     isCancelled: () => boolean = () => false
 ): Promise<Transcript> {
     if (engine.asr === 'local') return transcribeLocally(file, duration, onStatus, engine.language, engine.quality, resume, onChunkDone, isCancelled);
-    const chunks = await extractAudioChunks(file, duration, (r) => onStatus('Extracting audio', r));
+    // this service costs money: stop as soon as nobody wants the captions any more
+    const stopIfCancelled = () => {
+        if (isCancelled()) throw new Error('cancelled');
+    };
+    const chunks = await extractAudioChunks(file, duration, (r) => onStatus('Extracting audio', r), undefined, 0, false, isCancelled);
     const result: Transcript = { language: 'unknown', words: [], segments: [], energy: { step: ENERGY_STEP, db: [] } };
     for (let i = 0; i < chunks.length; i++) {
+        stopIfCancelled();
+        if ((await decode16k(chunks[i].blob)).length < 1600) continue; // the sound ended before the picture
         try {
             // pad or trim so each chunk lines up exactly with its time offset
             const db = await loudness(chunks[i].blob);
@@ -42,6 +48,7 @@ export async function transcribeVideo(
         } catch {
             result.energy = undefined; // loudness is a bonus signal; carry on without it
         }
+        stopIfCancelled();
         onStatus(`Transcribing part ${i + 1} of ${chunks.length}`, i / chunks.length);
         const form = new FormData();
         form.append('file', new File([chunks[i].blob], `chunk_${i}.mp3`, { type: 'audio/mpeg' }));
@@ -74,7 +81,7 @@ async function transcribeLocally(
     };
     const STEP = 120;
     const PAD = 3; // each piece overlaps its neighbours by 3s so no word is cut in half at a boundary
-    const chunks = await extractAudioChunks(file, duration, (r) => onStatus('Extracting audio', r * 0.15), STEP, PAD, true);
+    const chunks = await extractAudioChunks(file, duration, (r) => onStatus('Extracting audio', r * 0.15), STEP, PAD, true, isCancelled);
     stopIfCancelled();
     const first = resume && resume.nextChunk < chunks.length ? resume.nextChunk : 0;
     const result: Transcript = {
@@ -85,6 +92,13 @@ async function transcribeLocally(
     };
     const started = Date.now();
     for (let i = first; i < chunks.length; i++) {
+        stopIfCancelled();
+        const audio = await decode16k(chunks[i].blob);
+        if (audio.length < 1600) {
+            // the sound ended before the picture: nothing to hear here
+            onChunkDone?.({ words: result.words, db: result.energy ? result.energy.db : null, nextChunk: i + 1 });
+            continue;
+        }
         const own = { from: i * STEP, to: (i + 1) * STEP }; // the stretch this piece is responsible for
         try {
             const db = await loudness(chunks[i].blob);
@@ -109,7 +123,6 @@ async function transcribeLocally(
         let words: Word[] = [];
         for (let attempt = 0; attempt < 2; attempt++) {
             stopIfCancelled();
-            const audio = await decode16k(chunks[i].blob);
             try {
                 words = await transcribeChunk(audio, chunks[i].offset, language, quality, (loaded, total) => {
                     if (total <= 0) return;
@@ -170,7 +183,7 @@ export async function recaptionRanges(
     isCancelled: () => boolean = () => false,
     quality: 'accurate' | 'best' = 'accurate'
 ): Promise<Transcript> {
-    const name = quality === 'best' ? 'Best' : 'Accurate';
+    let name = quality === 'best' ? 'Best' : 'Accurate';
     const pieces = await extractAudioRanges(file, ranges, (r) => onStatus(`Extracting audio of the clips (${Math.min(ranges.length, Math.floor(r * ranges.length) + 1)} of ${ranges.length})`, r * 0.1));
     const fresh: Word[] = [];
     const total = ranges.reduce((a, r) => a + r.end - r.start, 0);
@@ -180,9 +193,22 @@ export async function recaptionRanges(
         const len = ranges[i].end - ranges[i].start;
         onStatus(`Making ${name} captions for the clips: ${Math.round((done / total) * 100)}%${usingGpu === true ? ' · using your graphics card' : usingGpu === false ? ' · using your processor' : ''}`, 0.1 + (0.9 * done) / total);
         const audio = await decode16k(pieces[i].blob);
-        const words = await transcribeChunk(audio, pieces[i].offset, language, quality, (loaded, tot) => {
-            if (tot > 0 && loaded < tot * 0.999) onStatus(`Downloading the ${name} speech model, first time only (${Math.round(loaded / 1048576)} of ${Math.round(tot / 1048576)} MB)`, 0.1);
-        });
+        const hear = () =>
+            transcribeChunk(audio, pieces[i].offset, language, quality, (loaded, tot) => {
+                if (tot > 0 && loaded < tot * 0.999) onStatus(`Downloading the ${name} speech model, first time only (${Math.round(loaded / 1048576)} of ${Math.round(tot / 1048576)} MB)`, 0.1);
+            });
+        const words = await hear()
+            .catch((e: Error) => {
+                // "Best" can't run on this PC or got stuck: carry on with "Accurate"
+                if (quality !== 'best' || (e.message !== NEEDS_F16 && e.message !== STUCK)) throw e;
+                quality = 'accurate';
+                name = 'Accurate';
+                onStatus('“Best” is too heavy for this PC, switching to “Accurate” captions', 0.1);
+                return hear();
+            })
+            .catch((e: Error) => {
+                throw e.message === STUCK ? new Error('The speech model stopped responding. Your captions were not changed. Restart Ocean Flow and try again.') : e;
+            });
         fresh.push(...words.filter((w) => w.start >= ranges[i].start && w.start < ranges[i].end));
         done += len;
     }
