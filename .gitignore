@@ -27,6 +27,7 @@ pnpm-debug.log*
 public/ffmpeg/
 public/mediapipe/
 clipsmith.zip
+Ocean-Flow.zip
 tests/node_modules/
 dev.log
 ocean-flow-log.txt
