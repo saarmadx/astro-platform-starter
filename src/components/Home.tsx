@@ -594,7 +594,7 @@ export default function Home({ projects, running, onCreate, onOpen, onOpenClip, 
                                         const { added, kept } = onRestore(readBackup(await f.text()));
                                         setBackupMsg(`Added ${added} project${added === 1 ? '' : 's'}.${kept ? ` ${kept} you already have ${kept === 1 ? 'was' : 'were'} left as ${kept === 1 ? 'it is' : 'they are'}.` : ''}${added ? ' Select each video again when you open it.' : ''}`);
                                     } catch {
-                                        setBackupMsg('That file is not a Ocean Flow backup.');
+                                        setBackupMsg('That file is not an Ocean Flow backup.');
                                     }
                                 }}
                             />

@@ -3,6 +3,12 @@ import { checkAccess, json } from '../../lib/server';
 
 export const prerender = false;
 
+/** the languages in the app's menu, as OpenAI names them */
+const LANGUAGE_CODES: Record<string, string> = {
+    english: 'en', spanish: 'es', portuguese: 'pt', french: 'fr', german: 'de', italian: 'it', dutch: 'nl', turkish: 'tr', russian: 'ru',
+    arabic: 'ar', persian: 'fa', hindi: 'hi', urdu: 'ur', indonesian: 'id', japanese: 'ja', korean: 'ko', chinese: 'zh'
+};
+
 // Receives one small audio chunk (mp3) from the browser and returns word-level timestamps
 // from OpenAI's speech-to-text API. The browser splits long videos into chunks so each
 // request stays under the serverless body-size limit.
@@ -21,8 +27,11 @@ export const POST: APIRoute = async ({ request }) => {
     upstream.append('file', file, file.name || 'audio.mp3');
     upstream.append('model', 'whisper-1');
     upstream.append('response_format', 'verbose_json');
-    // nudges Whisper to keep fillers and laughter, which matter for comedic timing
-    upstream.append('prompt', 'Umm, so like, okay... Haha! Wait, wait, no way. (laughs) Hmm, I mean, yeah.');
+    // the language you chose (without it OpenAI guesses)
+    const language = LANGUAGE_CODES[String(form.get('language') ?? '')];
+    if (language) upstream.append('language', language);
+    // nudges Whisper to keep fillers and laughter, which matter for comedic timing (it is English, so only for English)
+    if (!language || language === 'en') upstream.append('prompt', 'Umm, so like, okay... Haha! Wait, wait, no way. (laughs) Hmm, I mean, yeah.');
     upstream.append('timestamp_granularities[]', 'word');
     upstream.append('timestamp_granularities[]', 'segment');
 

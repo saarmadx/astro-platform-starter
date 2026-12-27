@@ -3,6 +3,13 @@
 import { segmentsFromWords } from './localAsr';
 import type { Transcript, Word } from './types';
 
+/** All words `by` seconds later (or earlier). */
+export function shiftTranscript(t: Transcript, by: number): Transcript {
+    if (!by) return t;
+    const move = <T extends { start: number; end: number }>(x: T): T => ({ ...x, start: Math.max(0, x.start + by), end: Math.max(0.05, x.end + by) });
+    return { ...t, words: t.words.map(move), segments: t.segments.map(move) };
+}
+
 const keyOf = (w: Word, shift = 0) => `${w.text}|${(w.start - shift).toFixed(2)}|${(w.end - shift).toFixed(2)}`;
 
 /**

@@ -73,9 +73,10 @@ export type Rect = { x: number; y: number; w: number; h: number };
 
 /**
  * Finds a streamer's facecam: a face that stays in roughly the same place across the video.
- * Returns a rectangle (fractions of the frame) around it, or null if none is found.
+ * Returns a rectangle (fractions of the frame) around it, or null if none is found. Throws when it couldn't look.
  */
 export async function detectFacecam(videoUrl: string, duration: number, samples = 10): Promise<Rect | null> {
+    const detector = await getDetector(); // can't load: the caller says so, instead of "no facecam found"
     const v = await openVideo(videoUrl);
     const vw = v.videoWidth;
     const vh = v.videoHeight;
@@ -84,12 +85,6 @@ export async function detectFacecam(videoUrl: string, duration: number, samples 
     canvas.width = Math.round(vw * scale);
     canvas.height = Math.round(vh * scale);
     const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
-    let detector: FaceDetector;
-    try {
-        detector = await getDetector();
-    } catch {
-        return null;
-    }
     const boxes: Rect[] = [];
     let misses = 0;
     for (let i = 0; i < samples && misses < 3; i++) {

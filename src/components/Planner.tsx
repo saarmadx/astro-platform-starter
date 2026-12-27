@@ -57,6 +57,39 @@ const PINNED = ['What would you have done? 👇', 'Full stream on the channel �
 
 type Entry = { project: Project; clip: Clip };
 
+/** Tells you when a planned clip is due. Always there, whichever page is open. */
+export function PostReminders({ projects, onOpen }: { projects: Project[]; onOpen: () => void }) {
+    const told = useRef(new Set<string>());
+    const latest = useRef({ projects, onOpen });
+    latest.current = { projects, onOpen };
+    useEffect(() => {
+        const look = () => {
+            if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+            const now = Date.now();
+            for (const i of loadPlan().items) {
+                if (i.posted || i.at > now || now - i.at > 15 * 60000 || told.current.has(i.id)) continue;
+                const clip = latest.current.projects.find((p) => p.id === i.projectId)?.clips.find((c) => c.id === i.clipId);
+                if (!clip) continue; // deleted, or the projects are still loading
+                told.current.add(i.id);
+                try {
+                    const n = new Notification('Time to post on YouTube 🎬', { body: clip.title, tag: i.id });
+                    n.onclick = () => {
+                        window.focus();
+                        latest.current.onOpen();
+                    };
+                } catch {}
+            }
+        };
+        const first = setTimeout(look, 1000);
+        const t = setInterval(look, 20000);
+        return () => {
+            clearTimeout(first);
+            clearInterval(t);
+        };
+    }, []);
+    return null;
+}
+
 export default function Planner({ projects, onOpenClip }: { projects: Project[]; onOpenClip: (projectId: string, clipId: string) => void }) {
     const [plan, setPlanState] = useState<Plan>({ hours: DEFAULT_HOURS, items: [] });
     const [tab, setTab] = useState<'plan' | 'times' | 'guides'>('plan');
@@ -65,7 +98,6 @@ export default function Planner({ projects, onOpenClip }: { projects: Project[];
     const [copied, setCopied] = useState('');
     const [now, setNow] = useState(Date.now());
     const [perm, setPerm] = useState<NotificationPermission | 'unsupported'>('default');
-    const notified = useRef(new Set<string>());
 
     useEffect(() => {
         setPlanState(loadPlan());
@@ -84,25 +116,14 @@ export default function Planner({ projects, onOpenClip }: { projects: Project[];
         return m;
     }, [projects]);
     const entryOf = (i: PlanItem) => entries.get(`${i.projectId}|${i.clipId}`);
-    // planned clips whose project or clip was deleted are dropped
+    // planned clips whose project or clip was deleted can't be shown (their views still count for the best times)
     const items = plan.items.filter((i) => entryOf(i));
     const planned = new Set(items.map((i) => `${i.projectId}|${i.clipId}`));
     const unplanned = [...entries.values()].filter((e) => e.project.status === 'ready' && !planned.has(`${e.project.id}|${e.clip.id}`)).sort((a, b) => b.clip.score - a.clip.score);
     const hours = [...plan.hours].sort((a, b) => a - b);
 
-    // ---------- reminders ----------
+    // ---------- due now (the notification itself: PostReminders) ----------
     const due = items.filter((i) => !i.posted && i.at <= now && now - i.at < 6 * 3600000).sort((a, b) => a.at - b.at);
-    useEffect(() => {
-        if (perm !== 'granted') return;
-        for (const i of due) {
-            if (notified.current.has(i.id) || now - i.at > 15 * 60000) continue;
-            notified.current.add(i.id);
-            const e = entryOf(i);
-            try {
-                new Notification('Time to post on YouTube 🎬', { body: e?.clip.title ?? 'A planned clip is due', tag: i.id });
-            } catch {}
-        }
-    }, [now, perm, due.length]);
 
     // ---------- editing ----------
     const update = (id: string, patch: Partial<PlanItem>) => setPlan({ ...plan, items: plan.items.map((i) => (i.id === id ? { ...i, ...patch } : i)) });
@@ -184,7 +205,7 @@ export default function Planner({ projects, onOpenClip }: { projects: Project[];
     };
 
     // ---------- your best times ----------
-    const results = items.filter((i) => i.posted && typeof i.views === 'number');
+    const results = plan.items.filter((i) => i.posted && typeof i.views === 'number');
     const byHour = new Map<number, number[]>();
     for (const i of results) {
         const h = new Date(i.at).getHours();

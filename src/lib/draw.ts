@@ -6,7 +6,7 @@ import { captionSize, captionY, displayText, emojiEvents, groupTimes, type DWord
 import { aspectRatio, coverBox, cropPath, easedScale, frameWindow, posAt, zoomBox, type Box } from './geometry';
 import { getTemplate, TITLE_FONT } from './templates';
 import { outputDuration, styleAt, toOutputClamped } from './timeline';
-import { allShakes, allZooms, PIP_DEFAULT } from './fx';
+import { allShakes, allZooms, PIP_DEFAULT, replayLength, replayMidpoint } from './fx';
 import type { Brand, Clip, Sticker, StyleSettings, Watermark, Zoom } from './types';
 import { chatStateAt, drawChatBox, type ChatState } from './chatOverlay';
 
@@ -381,19 +381,32 @@ export function drawScene(ctx: CanvasRenderingContext2D, video: HTMLVideoElement
         ctx.drawImage(s.logo, lx, ly, lw, lh);
     }
 
-    if (s.brand.watermark?.text.trim()) drawWatermark(ctx, s.brand.watermark, outT + (s.freezing ?? 0) * (s.clip.freeze?.seconds ?? 0));
+    const at = playedTime(s, t, outT);
+    if (s.brand.watermark?.text.trim()) drawWatermark(ctx, s.brand.watermark, at.now);
 
     if (s.freezing != null && s.clip.freeze?.text.trim()) drawFreezeText(ctx, s.clip.freeze.text, s.style);
 
     if (s.style.progressBar) {
-        const total = outputDuration(s.clip) + (s.clip.freeze?.seconds ?? 0);
-        const p = total > 0 ? Math.min(1, (outT + (s.freezing ?? 0) * (s.clip.freeze?.seconds ?? 0)) / total) : 0;
+        const p = at.total > 0 ? Math.min(1, at.now / at.total) : 0;
         const bh = Math.max(4, Math.round(H * 0.008));
         ctx.fillStyle = 'rgba(255,255,255,0.25)';
         ctx.fillRect(0, H - bh, W, bh);
         ctx.fillStyle = s.style.highlight;
         ctx.fillRect(0, H - bh, W * p, bh);
     }
+}
+
+/** Where we are in the finished video, replay and freeze ending included (like the export counts). */
+function playedTime(s: Scene, t: number, outT: number): { now: number; total: number } {
+    const len = outputDuration(s.clip);
+    const replay = replayLength(s.clip);
+    const freeze = s.clip.freeze?.seconds ?? 0;
+    const mid = replay > 0 ? replayMidpoint(s.clip) : null;
+    const total = len + replay + freeze;
+    const r = s.clip.replay;
+    if (s.freezing != null) return { now: len + replay + s.freezing * freeze, total };
+    if (s.replaying && r) return { now: (mid ?? len) + Math.min(replay, Math.max(0, (t - r.start) / r.speed)), total };
+    return { now: outT + (mid !== null && outT > mid ? replay : 0), total };
 }
 
 export function wrap(ctx: CanvasRenderingContext2D, text: string, maxW: number): string[] {

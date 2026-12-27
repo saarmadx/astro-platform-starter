@@ -9,11 +9,11 @@ import { applyFx } from '../lib/presets';
 import { makeFaceZooms, withFaceZooms } from '../lib/facezoom';
 import { loadStylePrefs } from '../lib/stylePrefs';
 import { fixTranscript } from '../lib/vocab';
-import { mergeRecaption } from '../lib/recaption';
+import { mergeRecaption, shiftTranscript } from '../lib/recaption';
 import { scanPicture } from '../lib/eyecatch';
 import { analyseAction } from '../lib/action';
 import { hasFacecam, hasPosition } from '../lib/layouts';
-import { cancelTranscription, cleanWords, prepareSpeech } from '../lib/localAsr';
+import { cleanWords, prepareSpeech, segmentsFromWords, stopUnwanted } from '../lib/localAsr';
 import { backupText, DEFAULT_BRAND, deleteProject, getProject, listProjects, loadBrand, markBackup, onOtherWindow, restoreSettings, saveBrand, saveProject, settingsDiffer, WINDOW_ID } from '../lib/store';
 import { forgetVideo, rememberVideo, reopenVideo, type Reopened } from '../lib/videoLinks';
 import { clearLeftovers, enqueueExport, leftoverExports, type SavedExport } from '../lib/exportQueue';
@@ -21,7 +21,7 @@ import type { Aspect, Brand, Clip, Project, StyleSettings } from '../lib/types';
 import BrandKit from './BrandKit';
 import Editor from './Editor';
 import { CalendarDays, Home as HomeIcon, Palette } from 'lucide-react';
-import Planner from './Planner';
+import Planner, { PostReminders } from './Planner';
 import Home, { type NewProjectInput } from './Home';
 import ProjectView, { saveBlob } from './ProjectView';
 import { ExportQueuePanel } from './ui';
@@ -46,8 +46,8 @@ export const DEFAULT_STYLE: StyleSettings = {
 };
 
 function readMeta(url: string): Promise<{ duration: number; width: number; height: number }> {
-    return new Promise((resolve, reject) => {
-        const v = document.createElement('video');
+    const v = document.createElement('video');
+    return new Promise<{ duration: number; width: number; height: number }>((resolve, reject) => {
         v.preload = 'metadata';
         v.onloadedmetadata = () => {
             // the sound opens but there is no picture: nothing could be previewed, framed or shown in thumbnails
@@ -68,6 +68,10 @@ function readMeta(url: string): Promise<{ duration: number; width: number; heigh
         };
         v.onerror = () => reject(new Error('This file could not be opened as a video. It may be damaged or unfinished. Try an MP4.'));
         v.src = url;
+    }).finally(() => {
+        // this video was only opened to read its size
+        v.onloadedmetadata = v.ondurationchange = v.onseeked = v.onerror = null;
+        closeVideo(v);
     });
 }
 
@@ -319,6 +323,8 @@ export default function Studio() {
                 }
             }
             const picker = o.picker ?? 'laughs';
+            // sentences are built from the words as they are now, with every fix you made
+            const heard = { ...p.transcript!, segments: segmentsFromWords(p.transcript!.words) };
             if (picker === 'chat') {
                 // wait for the creator to paste Claude's answer (see ProjectView)
                 save({ status: 'awaiting-paste' });
@@ -328,11 +334,11 @@ export default function Studio() {
             let clips: Clip[];
             if (picker === 'laughs') {
                 step('Finding the best moments', 0.55);
-                clips = pickByLaughs(p.transcript!, projectEvents(p), o, p.duration);
+                clips = pickByLaughs(heard, projectEvents(p), o, p.duration);
                 if (clips.length === 0) throw new Error('No laughs or loud reactions were found. Try "With Claude chat" to pick clips from what is said.');
             } else {
                 step('AI is finding the best moments', 0.55);
-                clips = await findClips(p.transcript!, projectEvents(p), o, accessCode);
+                clips = await findClips(heard, projectEvents(p), o, accessCode);
                 if (clips.length === 0) throw new Error('The AI did not find any clips. Try a different clip length.');
             }
             if (live()) await finish(p, clips, url);
@@ -505,10 +511,20 @@ export default function Studio() {
 
     async function makeProject(input: NewProjectInput): Promise<{ project: Project; file: File; url: string }> {
         const url = URL.createObjectURL(input.file);
-        const meta = await readMeta(url).catch((e) => {
+        const letGo = (e: unknown) => {
             URL.revokeObjectURL(url);
             throw e;
-        });
+        };
+        const meta = await readMeta(url).catch(letGo);
+        const chatText = await input.chatFile?.text().catch(letGo);
+        let chat: Project['chat'];
+        if (input.chatFile && typeof chatText === 'string')
+            try {
+                const msgs = parseChat(chatText);
+                chat = { name: input.chatFile.name, spikes: chatSpikes(msgs), messages: keepMessages(msgs) };
+            } catch (e) {
+                letGo(e);
+            }
         const remembered = loadStylePrefs();
         const project: Project = {
             id: `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`,
@@ -535,10 +551,7 @@ export default function Studio() {
                 ...(input.keepShape ? { layout: 'fit' as const } : {})
             },
             options: { ...input.options, fx: input.preset?.fx },
-            chat: input.chatFile ? await (async () => {
-                const msgs = parseChat(await input.chatFile!.text());
-                return { name: input.chatFile!.name, spikes: chatSpikes(msgs), messages: keepMessages(msgs) };
-            })() : undefined
+            chat
         };
         setVideos((v) => ({ ...v, [project.id]: { file: input.file, url } }));
         update(project);
@@ -636,7 +649,7 @@ export default function Studio() {
         const order = ['best', 'accurate', 'fast', 'fastest'] as const;
         const cur = p.options.asrQuality ?? 'fast';
         const next = order[Math.min(order.length - 1, order.indexOf(cur) + 1)];
-        cancelTranscription();
+        stopUnwanted(); // only this video's captions: another video's carry on
         await runPromises.current[id]?.catch(() => {});
         const np = patch(id, (now) => ({ ...now, options: { ...now.options, asrQuality: next }, partial: undefined, transcript: undefined }));
         if (np) run(np, vid.file, vid.url, true);
@@ -659,18 +672,23 @@ export default function Studio() {
         setErrors((e) => ({ ...e, [id]: '' }));
         setStep(id, 'Redoing captions', 0.02);
         const gone = () => !projectsRef.current.some((x) => x.id === id); // deleted meanwhile: stop (and stop paying)
+        // new captions are made at the times they are really said, so a shift made earlier is taken off the old words first
+        const off = -(p.captionShift ?? 0);
+        const base = p.transcript && shiftTranscript(p.transcript, off);
         try {
             const engine = { asr: p.options.asr ?? 'local', language: p.options.language ?? 'english', quality: (p.options.asr ?? 'local') === 'local' ? ('accurate' as const) : p.options.asrQuality ?? 'fast' };
             const transcript =
                 scope !== 'all' && p.transcript && p.clips.length
-                    ? await recaptionRanges(vid.file, p.transcript, clipRanges(p.clips, p.duration), engine.language, (label, r) => setStep(id, label, r), gone, scope === 'clips-best' && engine.asr === 'local' ? 'best' : 'accurate')
+                    ? await recaptionRanges(vid.file, base!, clipRanges(p.clips, p.duration), engine.language, (label, r) => setStep(id, label, r), gone, scope === 'clips-best' && engine.asr === 'local' ? 'best' : 'accurate')
                     : await transcribeVideo(vid.file, p.duration, accessCode, (label, r) => setStep(id, label, r), engine, undefined, undefined, gone);
             if (transcript.words.length === 0) throw new Error('No speech was found. Check that the video language is set correctly.');
             patch(id, (cur) => {
                 // captions fixed or moved while this was running stay as you made them
                 const moved = Math.round(((cur.captionShift ?? 0) - (p.captionShift ?? 0)) * 100) / 100;
-                const fresh = mergeRecaption(p.transcript, cur.transcript, fixTranscript(transcript, cur.options.vocab), moved);
-                return { ...cur, transcript: fresh, captionShift: moved, partial: undefined, options: scope === 'all' ? { ...cur.options, asrQuality: engine.quality } : cur.options };
+                const now = cur.transcript && (cur.transcript.words === p.transcript?.words ? base : shiftTranscript(cur.transcript, off));
+                const fresh = mergeRecaption(base, now, fixTranscript(transcript, cur.options.vocab), moved);
+                const clips = off ? cur.clips.map((c) => (c.translation ? { ...c, translation: { ...c.translation, lines: c.translation.lines.map((l) => ({ ...l, start: Math.max(0, l.start + off), end: Math.max(0.05, l.end + off) })) } } : c)) : cur.clips;
+                return { ...cur, clips, transcript: fresh, captionShift: moved, partial: undefined, options: scope === 'all' ? { ...cur.options, asrQuality: engine.quality } : cur.options };
             });
             return true;
         } catch (e) {
@@ -692,15 +710,21 @@ export default function Studio() {
         void forgetVideo(id);
         runTokens.current[id] = (runTokens.current[id] ?? 0) + 1; // stop its background work
         projectsRef.current = projectsRef.current.filter((p) => p.id !== id);
+        stopUnwanted();
         setProjects(projectsRef.current);
         clearProgress(id);
         setView({ name: 'home' });
+        // let go of the video, so it doesn't stay in memory
+        const url = videosRef.current[id]?.url;
+        setVideos(({ [id]: _gone, ...rest }) => rest);
+        if (url) setTimeout(() => URL.revokeObjectURL(url), 5000);
     }
 
     const current = view.name === 'project' || view.name === 'editor' ? projects.find((p) => p.id === view.id) : undefined;
 
     return (
         <div className="flex min-h-screen flex-col">
+            <PostReminders projects={projects} onOpen={() => setView({ name: 'planner' })} />
             {appGone && (
                 <div role="alert" data-app-gone className="fixed inset-x-3 bottom-4 z-[100] mx-auto max-w-2xl rounded-xl border border-amber-300/50 bg-[#2a2110] px-4 py-3 text-sm text-amber-50 shadow-2xl">
                     <p className="font-bold">Ocean Flow’s black window isn’t running, so the work is paused.</p>

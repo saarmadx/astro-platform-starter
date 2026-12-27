@@ -14,6 +14,7 @@ import { CutPlayer, nextJump } from '../lib/cutPlayer';
 import type { Followed } from '../lib/follow';
 import { useFollow, withFound } from '../lib/useFollow';
 import { outputDuration, skipCut } from '../lib/timeline';
+import { segmentsFromWords } from '../lib/localAsr';
 import { joinVideos, renderCard, renderClip } from '../lib/video';
 import { chatSpikes, parseChat, keepMessages } from '../lib/chat';
 import { textOverlayPng, wrap } from '../lib/draw';
@@ -431,7 +432,7 @@ function PastePanel({ project, onPaste }: { project: Project; onPaste: (answer: 
         const t = project.transcript!;
         const o = project.options;
         const opts = { mode: o.mode ?? 'funny', modes: modesOf(o), minSeconds: o.minSeconds, maxSeconds: o.maxSeconds, maxClips: o.maxClips, topic: o.topic };
-        const chunks = splitForChat(t.segments, projectEvents(project));
+        const chunks = splitForChat(segmentsFromWords(t.words), projectEvents(project));
         const perPart = Math.max(2, Math.ceil(o.maxClips / chunks.length) + 1);
         return chunks.map((c, i) => chatPrompt(c.segments, c.events, { ...opts, maxClips: chunks.length > 1 ? perPart : o.maxClips }, { index: i, count: chunks.length }));
     }, [project.transcript, project.options, project.chat, project.visual, project.gameScreens]);
@@ -534,8 +535,10 @@ function ReelPreview({ project, clips, start = 0, video, brand, onClose, onOpen,
     const size = outputSize(project.style.aspect, 540);
     const chat = useMemo(() => (project.style.chatOverlay?.on ? chatStates(clip, project.chat?.messages) : []), [clip, project]);
     const bleeps = useMemo(() => (project.style.censor === 'bleep' ? bleepSpans((project.transcript?.words ?? []).filter((w) => w.end > clip.start && w.start < clip.end)) : []), [clip, project]);
-    const ref = useRef({ clip, groups, i, chat, bleeps });
-    ref.current = { clip, groups, i, chat, bleeps };
+    // the reel plays the clip itself, without the replay and the freeze ending: its progress bar counts the same way
+    const played = useMemo(() => ({ ...clip, replay: undefined, freeze: undefined }), [clip]);
+    const ref = useRef({ clip, played, groups, i, chat, bleeps });
+    ref.current = { clip, played, groups, i, chat, bleeps };
 
     useEffect(() => {
         players.current.attach(playerA.current, playerB.current);
@@ -570,7 +573,7 @@ function ReelPreview({ project, clips, start = 0, video, brand, onClose, onOpen,
                 const quiet = r.bleeps.some((b) => v!.currentTime >= b.start && v!.currentTime < b.end);
                 if (quiet !== v.muted) v.muted = quiet;
                 const pic = players.current.picture();
-                if (pic) drawScene(c.getContext('2d')!, pic, v.currentTime, { clip: r.clip, style: project.style, brand, groups: r.groups, logo, chat: r.chat });
+                if (pic) drawScene(c.getContext('2d')!, pic, v.currentTime, { clip: r.played, style: project.style, brand, groups: r.groups, logo, chat: r.chat });
             }
             raf = requestAnimationFrame(loop);
         };

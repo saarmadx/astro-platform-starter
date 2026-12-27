@@ -466,6 +466,7 @@ const Timeline = forwardRef<TimelineApi, Props>(function Timeline(p, ref) {
         const s = p.selection;
         if (!s) return;
         if (s.type === 'segs') return rippleDelete(s.ids);
+        if (s.type === 'caption') return p.setSelection(null);
         p.onBeginEdit();
         if (s.type === 'zoom') p.onUpdate({ zooms: (clip.zooms ?? []).filter((_, i) => i !== s.i) });
         else if (s.type === 'sfx') p.onUpdate({ sfx: (clip.sfx ?? []).filter((_, i) => i !== s.i) });
@@ -586,8 +587,12 @@ const Timeline = forwardRef<TimelineApi, Props>(function Timeline(p, ref) {
     keys.current = { splitAt, deleteSelection, addZoomAtPlayhead, fit, p, editPoints, outLen, trimToPlayhead, toggleMarker, addText, copySelection };
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => {
-            const tag = (e.target as HTMLElement)?.tagName;
-            if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+            const el = e.target as HTMLElement;
+            const tag = el?.tagName;
+            // sliders, checkboxes and colours don't take text: shortcuts keep working after using one, except the keys it uses itself
+            const kind = tag === 'INPUT' ? (el as HTMLInputElement).type : '';
+            const usesKey = kind === 'range' ? /^(Arrow|Home|End|Page)/.test(e.key) : /^(checkbox|radio|color)$/.test(kind) ? /^( |Enter|Arrow)/.test(e.key) : true;
+            if (tag === 'TEXTAREA' || tag === 'SELECT' || (tag === 'INPUT' && usesKey)) return;
             const k = keys.current;
             const ctrl = e.ctrlKey || e.metaKey;
             const now = outNow.current;

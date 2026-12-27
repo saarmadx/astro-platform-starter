@@ -25,7 +25,7 @@ export function soundKey(s: string): string {
     if (k.length > 3) k = k.replace(/e$/, '');
     const endsVowel = /[aeiou]$/.test(k);
     // vowels only matter at the start; doubled letters sound like one
-    k = k[0] + k.slice(1).replace(/[aeiou]/g, '');
+    k = k.slice(0, 1) + k.slice(1).replace(/[aeiou]/g, '');
     return k.replace(/(.)\1+/g, '$1') + (endsVowel ? '~' : '');
 }
 

@@ -16,7 +16,7 @@ import { pinned } from '../lib/follow';
 import { useFollow, withFound } from '../lib/useFollow';
 import { ensureSegs, keptSegments, outputDuration, removeRanges, segmentsOf, silenceCuts, skipCut, splitIntoParts, toOutputClamped, toSource, withSegs, trimTo } from '../lib/timeline';
 import { titleIdeas } from '../lib/titles';
-import { fixPrompt, parseFixes, replacePhrase } from '../lib/fixwords';
+import { fixPrompts, parseFixes, replacePhrase } from '../lib/fixwords';
 import type { Aspect, Brand, CaptionPosition, Clip, Layout, Project, SfxKind, StyleSettings, Word } from '../lib/types';
 import { isMoment, MOMENT_HELP } from '../lib/types';
 import { renderClip } from '../lib/video';
@@ -121,6 +121,8 @@ export default function Editor({ project, clipId, video, brand, onChange, onPatc
     const stickerDrag = useRef<null | { i: number; dx: number; dy: number }>(null);
     const future = useRef<Step[]>([]);
     const [futureLen, setFutureLen] = useState(0);
+    /** what is being typed or slid right now, and when it last changed */
+    const typing = useRef({ key: '', at: 0 });
     const capDrag = useRef<null | { words: Word[]; groups: DWord[][]; moved: boolean }>(null);
     const timelineRef = useRef<TimelineApi>(null);
     // the newest project, so several changes in a row each build on the one before
@@ -342,6 +344,7 @@ export default function Editor({ project, clipId, video, brand, onChange, onPatc
         setHistoryLen(0);
         future.current = [];
         setFutureLen(0);
+        typing.current = { key: '', at: 0 };
         replayRef.current = false;
     }, [clip?.id, video?.url]);
 
@@ -421,21 +424,31 @@ export default function Editor({ project, clipId, video, brand, onChange, onPatc
         onChange(p);
     };
     const setStyle = (patch: Partial<StyleSettings>) => commit({ ...latest.current, style: { ...latest.current.style, ...patch } });
-    const setClip = (patch: Partial<Clip>) => commit({ ...latest.current, clips: latest.current.clips.map((c) => (c.id === clip.id ? { ...c, ...patch } : c)) });
+    const putClip = (patch: Partial<Clip>) => commit({ ...latest.current, clips: latest.current.clips.map((c) => (c.id === clip.id ? { ...c, ...patch } : c)) });
     /** a new step for Undo (what was undone before can't be redone any more) */
     const remember = (c: Clip) => {
         history.current = [...history.current.slice(-49), { clip: c }];
         setHistoryLen(history.current.length);
         future.current = [];
         setFutureLen(0);
+        typing.current = { key: '', at: 0 };
     };
     const editClip = (patch: Partial<Clip>) => {
         remember(clip);
-        setClip(patch);
+        putClip(patch);
+    };
+    /** typing in a box or moving a slider: one step for Undo per go, not one per letter */
+    const setClip = (patch: Partial<Clip>) => {
+        const key = Object.keys(patch).join();
+        const go = typing.current;
+        if (go.key !== key || Date.now() - go.at > 1500) remember(latest.current.clips.find((c) => c.id === clip.id) ?? clip);
+        typing.current = { key, at: Date.now() };
+        putClip(patch);
     };
     /** put a remembered step back; returns the opposite step */
     const applyStep = (st: Step): Step => {
         const p = latest.current;
+        typing.current = { key: '', at: 0 };
         // what was found out about the video stays known
         const next = { ...p, clips: p.clips.map((c) => (c.id === clip.id ? { ...st.clip, ...(st.clip.trackFor || clip.trackKind === 'hand' ? {} : { track: c.track, trackFor: c.trackFor, trackKind: c.trackKind }) } : c)) };
         // words are only put back if nothing else changed them since
@@ -582,7 +595,7 @@ export default function Editor({ project, clipId, video, brand, onChange, onPatc
         play: () => { const v = videoRef.current; if (v?.paused) togglePlay(); },
         pause: () => videoRef.current?.pause(),
         beginEdit: () => remember(clip),
-        update: setClip,
+        update: putClip,
         undo,
         redo,
         moveCaption: dragCaption,
@@ -688,7 +701,7 @@ export default function Editor({ project, clipId, video, brand, onChange, onPatc
             }
             setBusy(r ? 'Facecam found.' : 'No facecam found. Drag the box over it yourself.');
         } catch {
-            setBusy('Could not search the video.');
+            setBusy('Couldn’t look for the facecam. Try again, or drag the box over it yourself.');
         }
         setTimeout(() => setBusy(''), 3000);
     }
@@ -1285,7 +1298,7 @@ export default function Editor({ project, clipId, video, brand, onChange, onPatc
                                     <textarea className="input min-h-20 text-sm" value={clip.description} onChange={(e) => setClip({ description: e.target.value })} />
                                 </Field>
                                 <Field label="Hashtags">
-                                    <input className="input text-sm" value={clip.hashtags.join(' ')} onChange={(e) => setClip({ hashtags: e.target.value.split(/\s+/).filter(Boolean) })} />
+                                    <HashtagsInput key={clip.id} tags={clip.hashtags} onChange={(hashtags) => setClip({ hashtags })} />
                                 </Field>
                                 <button
                                     className="btn-ghost"
@@ -1409,6 +1422,7 @@ function FixWords({ project, onChange }: { project: Project; onChange: (p: Proje
     const [hint, setHint] = useState('');
     const [answer, setAnswer] = useState('');
     const words = project.transcript?.words ?? [];
+    const prompts = useMemo(() => (open ? fixPrompts(words, hint) : []), [open, words, hint]);
     const [vocab, setVocab] = useState(project.options.vocab ?? '');
 
     function fixNames() {
@@ -1462,13 +1476,12 @@ function FixWords({ project, onChange }: { project: Project; onChange: (p: Proje
                     <input className="input !py-1.5 text-sm" placeholder="Optional: who's in it, what game, special names…" value={hint} onChange={(e) => setHint(e.target.value)} />
                     <div className="flex flex-wrap items-center gap-2">
                         <span>1.</span>
-                        <button
-                            className="tl-btn"
-                            onClick={() => navigator.clipboard.writeText(fixPrompt(words, hint)).then(() => setMsg('Prompt copied. Paste it into a new Claude chat.')).catch(() => setMsg('Copying failed.'))}
-                        >
-                            Copy prompt
-                        </button>
-                        <span className="text-muted">2. Paste it into a new chat at claude.ai and send. 3. Paste the answer below.</span>
+                        {prompts.map((prompt, i) => (
+                            <button key={i} className="tl-btn" onClick={() => navigator.clipboard.writeText(prompt).then(() => setMsg('Prompt copied. Paste it into a new Claude chat.')).catch(() => setMsg('Copying failed.'))}>
+                                {prompts.length > 1 ? `Copy prompt ${i + 1} of ${prompts.length}` : 'Copy prompt'}
+                            </button>
+                        ))}
+                        <span className="text-muted">2. Paste it into a new chat at claude.ai and send. 3. Paste the answer below.{prompts.length > 1 ? ' This video is long, so do each prompt in its own chat, one after another.' : ''}</span>
                     </div>
                     <textarea className="input h-20 font-mono text-xs" value={answer} onChange={(e) => setAnswer(e.target.value)} placeholder='[{"wrong":"label key","right":"Lambo key"}]' aria-label="Claude's fixes" />
                     <button
@@ -1648,6 +1661,15 @@ function ThumbnailMaker({ video, clip, style, events, onSeek }: { video: HTMLVid
             </button>
         </>
     );
+}
+
+/** What you type stays exactly as typed (spaces too); the clip gets the separate tags. */
+function HashtagsInput({ tags, onChange }: { tags: string[]; onChange: (tags: string[]) => void }) {
+    const [text, setText] = useState(tags.join(' '));
+    const split = (s: string) => s.split(/[\s,]+/).filter(Boolean);
+    // changed somewhere else (Undo, Claude's suggestion): show that
+    const shown = split(text).join(' ') === tags.join(' ') ? text : tags.join(' ');
+    return <input className="input text-sm" aria-label="Hashtags" value={shown} onChange={(e) => { setText(e.target.value); onChange(split(e.target.value)); }} />;
 }
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
@@ -2003,7 +2025,6 @@ function PartInspector({ clip, style, selection, editClip, setClip }: { clip: Cl
                         max={1}
                         step={0.01}
                         value={crop}
-                        onPointerDown={() => update((s) => s)}
                         onChange={(e) => update((s) => ({ ...s, cropX: +e.target.value }), false)}
                         className="w-full accent-[var(--color-accent)]"
                     />
@@ -2017,7 +2038,6 @@ function PartInspector({ clip, style, selection, editClip, setClip }: { clip: Cl
                         max={0.55}
                         step={0.01}
                         value={first.splitRatio ?? style.splitRatio ?? 0.4}
-                        onPointerDown={() => update((s) => s)}
                         onChange={(e) => update((s) => ({ ...s, splitRatio: +e.target.value }), false)}
                         className="w-full accent-[var(--color-accent)]"
                     />

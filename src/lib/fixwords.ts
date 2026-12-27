@@ -40,10 +40,18 @@ export function replacePhrase(words: Word[], find: string, replace: string): { w
     return { words: out, count };
 }
 
-/** Prompt for a Claude chat: find words the speech model probably misheard. */
-export function fixPrompt(words: Word[], hint: string): string {
-    let text = words.map((w) => w.text).join(' ');
-    if (text.length > 60000) text = text.slice(0, 60000) + ' …';
+/** Prompts for a Claude chat: find words the speech model probably misheard. A long video gets one prompt per part. */
+export function fixPrompts(words: Word[], hint: string, most = 60000): string[] {
+    const texts = [''];
+    for (const w of words) {
+        const last = texts.length - 1;
+        if (texts[last].length + w.text.length + 1 > most) texts.push(w.text);
+        else texts[last] += (texts[last] && ' ') + w.text;
+    }
+    return texts.map((t) => fixPrompt(t, hint));
+}
+
+function fixPrompt(text: string, hint: string): string {
     return `This is an automatic transcript of a video (for example a podcast or a gaming stream). Speech recognition often mishears names, slang, brand names and game terms.${hint.trim() ? `\n\nAbout the video: ${hint.trim()}` : ''}
 
 Find the words or short phrases that were clearly misheard and say what was really said. Only include fixes you are confident about. Each "wrong" must appear exactly like that in the transcript (same words), and keep phrases short (1 to 4 words).

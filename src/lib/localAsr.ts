@@ -41,20 +41,59 @@ let worker: Worker | null = null;
 let nextId = 1;
 const pending = new Set<(e: Error) => void>();
 
-/** Stops captioning right away (used by "switch to faster captions"). */
-export function cancelTranscription() {
+function stopWorker() {
     worker?.terminate();
     worker = null;
     for (const reject of pending) reject(new Error('cancelled'));
     pending.clear();
 }
 
+// There is one speech model for all videos, so caption jobs take turns with it. A long video takes a
+// turn for every piece, which lets a quick "Redo captions" of another video go in between.
+type Turn = { gone: () => boolean; stop: () => void };
+let holder: Turn | null = null;
+const waiting: { turn: Turn; go: () => void }[] = [];
+
+/** Is another caption job using the speech model right now? */
+export const speechBusy = () => holder !== null;
+
+/** Waits until the speech model is free. Call the result when done with it. `gone`: nobody wants this job any more. */
+export function takeTurn(gone: () => boolean): Promise<() => void> {
+    return new Promise((resolve, reject) => {
+        const turn: Turn = { gone, stop: () => reject(new Error('cancelled')) };
+        const go = () => {
+            holder = turn;
+            resolve(() => {
+                if (holder !== turn) return;
+                holder = null;
+                waiting.shift()?.go();
+            });
+        };
+        if (holder) waiting.push({ turn, go });
+        else go();
+    });
+}
+
+/** Stops the caption jobs nobody wants any more, right away. Those of other videos carry on. */
+export function stopUnwanted() {
+    for (const x of waiting.filter((w) => w.turn.gone())) {
+        waiting.splice(waiting.indexOf(x), 1);
+        x.turn.stop();
+    }
+    if (holder?.gone() && pending.size) stopWorker();
+}
+
 /** Error codes the caller can react to. */
 export const STUCK = 'stuck';
 export const NEEDS_F16 = 'needs-f16';
 
+/** the models this worker has loaded, the newest last */
+let models: string[] = [];
 function getWorker(): Worker {
-    if (!worker) worker = new Worker(new URL('./whisper.worker.ts', import.meta.url), { type: 'module' });
+    if (!worker) {
+        worker = new Worker(new URL('./whisper.worker.ts', import.meta.url), { type: 'module' });
+        models = [];
+    }
     return worker;
 }
 
@@ -94,8 +133,12 @@ export async function transcribeChunk(
     onDownload: (loaded: number, total: number) => void
 ): Promise<Word[]> {
     if (audio.length < 1600) return []; // less than 0.1 s: nobody says anything in it
+    const model = modelFor(language, quality);
+    // going back to an earlier model: start afresh, so the ones before don't stay in memory
+    if (models.includes(model) && models[models.length - 1] !== model) stopWorker();
     if (!worker) await appUp(); // the speech engine's own code comes from the app
     const w = getWorker();
+    if (!models.includes(model)) models.push(model);
     const id = nextId++;
     const downloads: Record<string, { loaded: number; total: number }> = {};
     return new Promise((resolve, reject) => {
@@ -111,7 +154,7 @@ export async function transcribeChunk(
             w.removeEventListener('message', onMsg);
             w.removeEventListener('error', onErr);
             if (err) {
-                if (err.message === STUCK) cancelTranscription();
+                if (err.message === STUCK) stopWorker();
                 reject(err);
             } else resolve(words!);
         };
@@ -162,7 +205,7 @@ export async function transcribeChunk(
         };
         w.addEventListener('message', onMsg);
         w.addEventListener('error', onErr);
-        w.postMessage({ id, audio, model: modelFor(language, quality), language, precise: quality === 'accurate' || quality === 'best' }, [audio.buffer]);
+        w.postMessage({ id, audio, model, language, precise: quality === 'accurate' || quality === 'best' }, [audio.buffer]);
     });
 }
 

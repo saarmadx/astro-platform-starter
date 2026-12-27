@@ -216,6 +216,7 @@ For every clip you keep:
         if (err instanceof Anthropic.APIConnectionError) return json({ error: 'Could not reach Claude. Check your internet connection and try again.' }, 502);
         if (err instanceof Anthropic.APIError) return json({ error: `AI request failed (${err.status}): ${err.message}` }, 502);
         if (err instanceof SyntaxError) return json({ error: 'AI returned an unreadable answer, please retry.' }, 502);
-        throw err;
+        console.error(err);
+        return json({ error: `Finding clips didn’t work: ${err instanceof Error ? err.message : 'unknown problem'}. Please try again, or pick clips with the free Claude chat.` }, 500);
     }
 };
