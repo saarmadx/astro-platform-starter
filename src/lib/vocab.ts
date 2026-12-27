@@ -2,7 +2,7 @@
 // "Lambo", "Los Santos"...). After the captions are made, words that sound and look like one of
 // them are replaced by the right spelling, keeping their timing.
 import type { Transcript, Word } from './types';
-import { segmentsFromWords } from './localAsr';
+import { sentencesOf } from './localAsr';
 
 const letters = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 
@@ -104,5 +104,5 @@ export function fixTranscript(t: Transcript, vocabText: string | undefined): Tra
     const terms = parseVocab(vocabText ?? '');
     if (!terms.length) return t;
     const r = applyVocab(t.words, terms);
-    return r.fixed ? { ...t, words: r.words, segments: segmentsFromWords(r.words) } : t;
+    return r.fixed ? { ...t, words: r.words, segments: sentencesOf({ ...t, words: r.words }) } : t;
 }

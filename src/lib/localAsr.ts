@@ -48,17 +48,22 @@ function stopWorker() {
     pending.clear();
 }
 
-// There is one speech model for all videos, so caption jobs take turns with it. A long video takes a
-// turn for every piece, which lets a quick "Redo captions" of another video go in between.
+// There is one speech model for all videos, so caption jobs take turns with it. A whole video keeps its
+// turn until it is done (swapping models takes long); only a quick job (just the clips) may go in between.
 type Turn = { gone: () => boolean; stop: () => void };
 let holder: Turn | null = null;
-const waiting: { turn: Turn; go: () => void }[] = [];
+const waiting: { turn: Turn; go: () => void; quick: boolean }[] = [];
 
 /** Is another caption job using the speech model right now? */
 export const speechBusy = () => holder !== null;
+/** Is a quick job waiting, that a long one should let go first? */
+export const quickWaiting = () => waiting.some((w) => w.quick);
 
-/** Waits until the speech model is free. Call the result when done with it. `gone`: nobody wants this job any more. */
-export function takeTurn(gone: () => boolean): Promise<() => void> {
+/**
+ * Waits until the speech model is free. Call the result when done with it. `gone`: nobody wants this job any more.
+ * `kind`: a quick job goes before whole videos; one that stepped aside for it is the next whole video again.
+ */
+export function takeTurn(gone: () => boolean, kind: 'quick' | 'whole' | 'back' = 'whole'): Promise<() => void> {
     return new Promise((resolve, reject) => {
         const turn: Turn = { gone, stop: () => reject(new Error('cancelled')) };
         const go = () => {
@@ -66,10 +71,13 @@ export function takeTurn(gone: () => boolean): Promise<() => void> {
             resolve(() => {
                 if (holder !== turn) return;
                 holder = null;
-                waiting.shift()?.go();
+                const next = Math.max(0, waiting.findIndex((w) => w.quick));
+                waiting.splice(next, 1)[0]?.go();
             });
         };
-        if (holder) waiting.push({ turn, go });
+        const me = { turn, go, quick: kind === 'quick' };
+        if (holder && kind === 'back') waiting.unshift(me);
+        else if (holder) waiting.push(me);
         else go();
     });
 }
@@ -225,6 +233,28 @@ export function segmentsFromWords(words: Word[]): Segment[] {
     }
     flush();
     return segs;
+}
+
+/**
+ * The sentences of a transcript, with the words as they are now (every fix you made). Paid captions have
+ * no full stops in their separate words: there the sentence breaks of the service itself are kept.
+ */
+export function sentencesOf(t: { words: Word[]; segments: Segment[] }): Segment[] {
+    const stop = /[.!?…]+["'”’)]*$/;
+    if (!t.segments.length || t.words.filter((w) => stop.test(w.text)).length * 40 >= t.words.length) return segmentsFromWords(t.words);
+    const groups: Word[][] = t.segments.map(() => []);
+    let k = 0;
+    for (const w of t.words) {
+        while (k + 1 < t.segments.length && (w.start + w.end) / 2 >= t.segments[k + 1].start) k++;
+        groups[k].push(w);
+    }
+    const plain = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+    return groups.flatMap((ws, i) => {
+        if (!ws.length) return [];
+        const text = ws.map((w) => w.text).join(' ');
+        const was = t.segments[i].text.trim();
+        return [{ start: ws[0].start, end: ws[ws.length - 1].end, text: plain(text) === plain(was) ? was : text.replace(stop, '') + (was.match(stop)?.[0] ?? '') }];
+    });
 }
 
 /**

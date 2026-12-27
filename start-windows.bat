@@ -35,6 +35,17 @@ if errorlevel 1 (
 
 rem already running (this file was opened twice): just show the app
 curl -s --max-time 3 http://localhost:4321/studio 2>nul | findstr /c:"Ocean Flow" /c:"ClipHeist" >nul 2>nul
+if not errorlevel 1 if not exist "node_modules" (
+  echo.
+  echo  An older Ocean Flow from another folder is still running, so this new one can't start yet.
+  echo.
+  echo    1. Close the Ocean Flow app and its black window ^(look in the taskbar, it may be minimised^).
+  echo    2. Double-click start-windows.bat in this folder again. Your projects are not touched.
+  echo.
+  pause
+  exit /b 1
+)
+curl -s --max-time 3 http://localhost:4321/studio 2>nul | findstr /c:"Ocean Flow" /c:"ClipHeist" >nul 2>nul
 if not errorlevel 1 (
   echo  Ocean Flow is already running. Opening it...
   call "%~dp0scripts\open-app.bat"

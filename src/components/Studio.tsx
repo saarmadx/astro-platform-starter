@@ -13,7 +13,7 @@ import { mergeRecaption, shiftTranscript } from '../lib/recaption';
 import { scanPicture } from '../lib/eyecatch';
 import { analyseAction } from '../lib/action';
 import { hasFacecam, hasPosition } from '../lib/layouts';
-import { cleanWords, prepareSpeech, segmentsFromWords, stopUnwanted } from '../lib/localAsr';
+import { cleanWords, prepareSpeech, sentencesOf, stopUnwanted } from '../lib/localAsr';
 import { backupText, DEFAULT_BRAND, deleteProject, getProject, listProjects, loadBrand, markBackup, onOtherWindow, restoreSettings, saveBrand, saveProject, settingsDiffer, WINDOW_ID } from '../lib/store';
 import { forgetVideo, rememberVideo, reopenVideo, type Reopened } from '../lib/videoLinks';
 import { clearLeftovers, enqueueExport, leftoverExports, type SavedExport } from '../lib/exportQueue';
@@ -324,7 +324,7 @@ export default function Studio() {
             }
             const picker = o.picker ?? 'laughs';
             // sentences are built from the words as they are now, with every fix you made
-            const heard = { ...p.transcript!, segments: segmentsFromWords(p.transcript!.words) };
+            const heard = { ...p.transcript!, segments: sentencesOf(p.transcript!) };
             if (picker === 'chat') {
                 // wait for the creator to paste Claude's answer (see ProjectView)
                 save({ status: 'awaiting-paste' });

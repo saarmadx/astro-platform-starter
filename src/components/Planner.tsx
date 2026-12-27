@@ -67,10 +67,10 @@ export function PostReminders({ projects, onOpen }: { projects: Project[]; onOpe
             if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
             const now = Date.now();
             for (const i of loadPlan().items) {
-                if (i.posted || i.at > now || now - i.at > 15 * 60000 || told.current.has(i.id)) continue;
+                if (i.posted || i.at > now || now - i.at > 15 * 60000 || told.current.has(`${i.id}|${i.at}`)) continue; // moved to another time: tell it again then
                 const clip = latest.current.projects.find((p) => p.id === i.projectId)?.clips.find((c) => c.id === i.clipId);
                 if (!clip) continue; // deleted, or the projects are still loading
-                told.current.add(i.id);
+                told.current.add(`${i.id}|${i.at}`);
                 try {
                     const n = new Notification('Time to post on YouTube 🎬', { body: clip.title, tag: i.id });
                     n.onclick = () => {

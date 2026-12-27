@@ -1,6 +1,6 @@
 // New captions for a project that may have been edited while they were being made: words you fixed or
 // moved in the meantime win over the new ones, and so does a shift of all captions.
-import { segmentsFromWords } from './localAsr';
+import { sentencesOf } from './localAsr';
 import type { Transcript, Word } from './types';
 
 /** All words `by` seconds later (or earlier). */
@@ -38,5 +38,5 @@ export function mergeRecaption(before: Transcript | undefined, now: Transcript |
         });
     const moved = shift ? fresh.words.map((w) => ({ ...w, start: Math.max(0, w.start + shift), end: Math.max(0.05, w.end + shift) })) : fresh.words;
     const words = [...moved.filter((w) => !inside(w)), ...now.words.filter(inside)].sort((a, b) => a.start - b.start);
-    return { ...fresh, words, segments: segmentsFromWords(words) };
+    return { ...fresh, words, segments: sentencesOf({ words, segments: shiftTranscript(fresh, shift).segments }) };
 }

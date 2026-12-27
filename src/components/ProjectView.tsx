@@ -14,7 +14,7 @@ import { CutPlayer, nextJump } from '../lib/cutPlayer';
 import type { Followed } from '../lib/follow';
 import { useFollow, withFound } from '../lib/useFollow';
 import { outputDuration, skipCut } from '../lib/timeline';
-import { segmentsFromWords } from '../lib/localAsr';
+import { sentencesOf } from '../lib/localAsr';
 import { joinVideos, renderCard, renderClip } from '../lib/video';
 import { chatSpikes, parseChat, keepMessages } from '../lib/chat';
 import { textOverlayPng, wrap } from '../lib/draw';
@@ -432,7 +432,7 @@ function PastePanel({ project, onPaste }: { project: Project; onPaste: (answer: 
         const t = project.transcript!;
         const o = project.options;
         const opts = { mode: o.mode ?? 'funny', modes: modesOf(o), minSeconds: o.minSeconds, maxSeconds: o.maxSeconds, maxClips: o.maxClips, topic: o.topic };
-        const chunks = splitForChat(segmentsFromWords(t.words), projectEvents(project));
+        const chunks = splitForChat(sentencesOf(t), projectEvents(project));
         const perPart = Math.max(2, Math.ceil(o.maxClips / chunks.length) + 1);
         return chunks.map((c, i) => chatPrompt(c.segments, c.events, { ...opts, maxClips: chunks.length > 1 ? perPart : o.maxClips }, { index: i, count: chunks.length }));
     }, [project.transcript, project.options, project.chat, project.visual, project.gameScreens]);

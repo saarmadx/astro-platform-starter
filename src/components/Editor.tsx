@@ -123,6 +123,14 @@ export default function Editor({ project, clipId, video, brand, onChange, onPatc
     const [futureLen, setFutureLen] = useState(0);
     /** what is being typed or slid right now, and when it last changed */
     const typing = useRef({ key: '', at: 0 });
+    /** the mouse is down: one press is one step for Undo, however long it takes */
+    const pressed = useRef(false);
+    useEffect(() => {
+        const up = () => (pressed.current = false);
+        const events = ['pointerup', 'pointercancel', 'keydown'] as const;
+        events.forEach((n) => window.addEventListener(n, up, true));
+        return () => events.forEach((n) => window.removeEventListener(n, up, true));
+    }, []);
     const capDrag = useRef<null | { words: Word[]; groups: DWord[][]; moved: boolean }>(null);
     const timelineRef = useRef<TimelineApi>(null);
     // the newest project, so several changes in a row each build on the one before
@@ -441,7 +449,7 @@ export default function Editor({ project, clipId, video, brand, onChange, onPatc
     const setClip = (patch: Partial<Clip>) => {
         const key = Object.keys(patch).join();
         const go = typing.current;
-        if (go.key !== key || Date.now() - go.at > 1500) remember(latest.current.clips.find((c) => c.id === clip.id) ?? clip);
+        if (go.key !== key || (!pressed.current && Date.now() - go.at > 1500)) remember(latest.current.clips.find((c) => c.id === clip.id) ?? clip);
         typing.current = { key, at: Date.now() };
         putClip(patch);
     };
@@ -730,7 +738,7 @@ export default function Editor({ project, clipId, video, brand, onChange, onPatc
     const colors = style.speakerColors ?? DEFAULT_SPEAKER_COLORS;
 
     return (
-        <div className="ed-root">
+        <div className="ed-root" onPointerDownCapture={() => { pressed.current = true; typing.current = { key: '', at: 0 }; }}>
             <header className="ed-header">
                 <button className="ed-hbtn" onClick={onBack} title="Back to all clips" aria-label="Back to all clips"><ArrowLeft size={17} /></button>
                 <div className="flex min-w-0 grow flex-col pl-1">

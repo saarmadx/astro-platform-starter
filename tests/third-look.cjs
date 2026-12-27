@@ -51,9 +51,13 @@ const text = (p) => p.transcript.words.map((w) => w.text).join(' ');
         const told = () => page.evaluate(() => window.__told);
         await page.waitForTimeout(2000);
         check('a post reminder arrives on the home page', (await told()).join() === 'Clip a', (await told()).join());
+        // moved to another time after its reminder: it is told again then
+        await page.evaluate(() => { const p = JSON.parse(localStorage.getItem('clipsmith.plan')); p.items.find((i) => i.id === 'due').at = Date.now() - 1000; localStorage.setItem('clipsmith.plan', JSON.stringify(p)); });
+        await page.waitForTimeout(21000);
+        check('a post moved to a later time gets a new reminder', (await told()).length === 2, `${(await told()).length}`);
         await page.locator('nav').getByText(/plan/i).first().click();
         await page.waitForTimeout(1500);
-        check('and only once', (await told()).length === 1);
+        check('and only once for each time', (await told()).length === 2);
         check('the planner still says a clip is due', await page.getByText('A clip is due now').isVisible());
         await page.getByRole('tab', { name: 'Best times' }).click();
         const t = await page.locator('main').innerText();
@@ -100,6 +104,17 @@ const text = (p) => p.transcript.words.map((w) => w.text).join(' ');
         const s = page.getByLabel('Caption size'); await s.focus();
         const was = await s.inputValue(); await page.keyboard.press('ArrowLeft');
         check('the arrow keys still move the slider', (await s.inputValue()) !== was);
+        // one press is one step for Undo, however long it is held; two presses are two
+        await tab(/effects/i);
+        const fs = page.locator('input[type=range][min="0.5"][max="5"]').first(); await fs.scrollIntoViewIfNeeded();
+        const secs = async () => (await get('a')).clips[0].freeze.seconds;
+        const s0 = await secs(); const bx = await fs.boundingBox();
+        const at = (k) => page.mouse.move(bx.x + bx.width * k, bx.y + bx.height / 2);
+        await at(0.5); await page.mouse.down(); await at(0.6); await page.waitForTimeout(1800); await at(0.95); await page.mouse.up();
+        const s1 = await secs(); await at(0.3); await page.mouse.down(); await page.mouse.up(); await at(0.8); await page.mouse.down(); await page.mouse.up();
+        const s3 = await secs(); await undo(); const s2 = await secs(); await undo(); const back = await secs(); await undo();
+        check('one press of the mouse is one step for Undo', s1 > 4 && s2 < 2.5 && s3 > 3.5 && back === s1 && (await secs()) === s0, [s0, s1, s2, s3, back].join());
+        await tab(/captions/i);
         await page.getByLabel('Find').fill('six t');
         check('letters typed in a box stay letters', (await page.getByLabel('Find').inputValue()) === 'six t' && (await get('a')).clips[0].stickers?.length === 1);
 
@@ -150,11 +165,12 @@ const text = (p) => p.transcript.words.map((w) => w.text).join(' ');
         await page.setInputFiles('main input[type=file][multiple]', V); await page.waitForSelector('text=click to change');
         await page.locator('main button.btn-accent').first().click();
         const faster = page.locator('button:has-text("Too slow?")');
-        await faster.waitFor(); await page.getByText(/Making captions/).waitFor({ timeout: 8000 });
+        await faster.waitFor(); await page.getByText(/Waiting for the captions of another video/).waitFor({ timeout: 8000 });
         check('a second video waits for its turn with the speech model', (await heard()) === 1, `${await heard()} at once`);
         const t0 = Date.now();
         await faster.click();
-        await page.getByText(/Making captions/).waitFor({ timeout: 6000 });
+        await page.getByText(/Switching to faster/).waitFor({ timeout: 3000 }).catch(() => {});
+        await page.getByText(/Waiting for the captions of another video/).waitFor({ timeout: 6000 });
         check('switching a waiting video doesn’t have to wait', Date.now() - t0 < 6000);
         await home();
         await page.locator('main').getByText('Project b').last().click();
@@ -171,6 +187,37 @@ const text = (p) => p.transcript.words.map((w) => w.text).join(' ');
         await page.click('button:has-text("Redo captions")'); await page.click('button:has-text("Just the clips")');
         let free = false; for (let i = 0; i < 20 && !free; i++) { await page.waitForTimeout(250); free = await page.evaluate(() => window.__heard.length > window.__n); }
         check('deleting a video frees the speech model straight away', free);
+    });
+
+    await step('taking turns', async (go) => {
+        const { page } = await go([]);
+        const m = await page.evaluate(async () => {
+            const { takeTurn, quickWaiting } = await import('/src/lib/localAsr.ts');
+            const log = []; const no = () => false; const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+            // two whole videos of 3 pieces and, meanwhile, one quick job
+            const whole = async (name) => { let done = null; for (let i = 0; i < 3; i++) { const aside = !!done && quickWaiting(); if (aside) { done(); done = null; } done ??= await takeTurn(no, aside ? 'back' : 'whole'); log.push(name); await wait(20); } done(); };
+            const quick = async () => { await wait(30); const done = await takeTurn(no, 'quick'); log.push('q'); done(); };
+            await Promise.all([whole('a'), whole('b'), quick()]);
+            return log.join('');
+        });
+        check('whole videos don’t swap the speech model back and forth, a quick job goes in between', m === 'aaqabbb', m);
+        const j = await page.evaluate(async () => {
+            const { joinPieces } = await import('/src/lib/api.ts');
+            const w = (text, mid) => ({ text, start: mid - 0.1, end: mid + 0.1 });
+            const run = (one, two) => { const add = joinPieces(); const all = []; add(all, one, { from: 0, to: 600 }, false); add(all, two, { from: 600, to: 1200 }, true); return all.map((x) => x.text).join(' '); };
+            return [
+                run([w('the', 599.5), w('bank', 599.95), w('is', 600.5)], [w('the', 599.55), w('bank', 600.05), w('is', 600.5)]),
+                run([w('the', 599.5), w('bank', 600.05), w('is', 600.5)], [w('the', 599.55), w('bank', 599.95), w('is', 600.5)]),
+                run([w('no', 599.6), w('no', 599.9), w('no', 600.15)], [w('no', 599.6), w('no', 599.9), w('no', 600.15)])
+            ].join(' | ');
+        });
+        check('a word on the border of two pieces is there exactly once', j === 'the bank is | the bank is | no no no', j);
+        const t = await page.evaluate(async () => {
+            const { sentencesOf } = await import('/src/lib/localAsr.ts');
+            const words = 'so I took the Lambo and he said no way'.split(' ').map((text, i) => ({ text, start: i, end: i + 0.5 }));
+            return sentencesOf({ words, segments: [{ start: 0, end: 4.5, text: 'So I took the label.' }, { start: 5, end: 9.5, text: 'And he said no way!' }] }).map((s) => s.text).join(' | ');
+        });
+        check('sentences without full stops in the words keep their breaks and your fixes', t === 'so I took the Lambo. | And he said no way!', t);
     });
 
     await step('pictures and prompts', async (go) => {
@@ -218,7 +265,7 @@ const text = (p) => p.transcript.words.map((w) => w.text).join(' ');
                 sent.push(r.request().postDataBuffer().toString('latin1').match(/name="language"\r\n\r\n(\w+)/)?.[1]);
                 // the first piece runs from 0, the second from 597: both hear the word said at 599.7
                 const words = sent.length === 1 ? [w('hola', 5), w('frontera', 599.7), w('despues', 601.5)] : [w('cortada', 0), w('frontera', 2.7), w('despues', 4.5), w('adios', 30)];
-                return r.fulfill({ json: { language: 'spanish', words, segments: [] } });
+                return r.fulfill({ json: { language: 'spanish', words, segments: sent.length === 1 ? [{ start: 5, end: 5.8, text: '¡Hola!' }, { start: 599.7, end: 602.3, text: 'Frontera, despues.' }] : [{ start: 2.7, end: 5.3, text: 'Frontera, despues.' }, { start: 30, end: 30.8, text: 'Adios.' }] } });
             })
         });
         await openProject('Project p', `${S}/ten_min.mp4`);
@@ -226,7 +273,17 @@ const text = (p) => p.transcript.words.map((w) => w.text).join(' ');
         let p; for (let i = 0; i < 40 && !p?.transcript; i++) p = await get('p');
         check('the chosen language is sent along', sent.join() === 'spanish,spanish', sent.join());
         check('a word on the border of two pieces is kept, once', text(p) === 'hola frontera despues adios' && Math.abs(p.transcript.words[1].start - 599.7) < 0.01, text(p));
+        check('the sentences of the service are kept', p.transcript.segments.map((s) => s.text).join(' | ') === '¡Hola! | Frontera, despues. | Adios.', p.transcript.segments.map((s) => s.text).join(' | '));
         check('the loudness still covers the whole video', Math.abs(p.transcript.energy.db.length * p.transcript.energy.step - 640) < 2, `${p.transcript.energy.db.length * p.transcript.energy.step}`);
+    });
+    await step('english menu', async (go) => {
+        const sent = [];
+        const { page, get, openProject } = await go([project('e', V, words, [], { transcript: undefined, status: 'transcribing', options: { asr: 'openai', language: 'english', picker: 'chat', eyeScan: false } })], {
+            before: (p) => p.route('**/api/transcribe', (r) => { sent.push(/name="language"/.test(r.request().postDataBuffer().toString('latin1'))); return r.fulfill({ json: { language: 'spanish', words: [{ text: 'hola', start: 1, end: 2 }], segments: [] } }); })
+        });
+        await openProject('Project e', V); await page.click('button:text-is("Continue")');
+        let p; for (let i = 0; i < 20 && !p?.transcript; i++) p = await get('e');
+        check('with the menu left on English, OpenAI works out the language itself', sent.join() === 'false' && text(p) === 'hola', sent.join());
     });
     done();
 })().catch((e) => { console.log('CRASH', e.message); process.exit(1); });
