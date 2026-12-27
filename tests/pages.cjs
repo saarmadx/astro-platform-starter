@@ -7,8 +7,8 @@ const V = `${S}/hs.mp4`, SILENT = `${S}/weak/silent.mp4`;
 const words = say([[1, 'so I was driving to the bank'], [5, 'NO WAY what the hell bro!'], [12, 'oh my god look at this!'], [21, 'second clip starts here my friend'], [30, 'wait what no no no stop!']]);
 const probe = (f) => execSync(`ffprobe -v error -show_entries stream=codec_type,duration -of csv=p=0 "${f}"`).toString().trim().split('\n').map((l) => l.split(','));
 (async () => {
-  // three hours of talking, so the Claude prompt comes in several parts
-  const long = say(Array.from({ length: 5400 }, (_, i) => [i * 2, 'we talk about games']));
+  // three hours of talking (never the same sentence: endless repeats are cleaned up), so the Claude prompt comes in several parts
+  const long = say(Array.from({ length: 5400 }, (_, i) => [i * 2, `we talk about game${i}`]));
   const old = [clip('old', 5, 15, { title: 'My edited clip' })];
   const { browser, page, errs, get, openProject } = await open([
     project('p1', V, words, [clip('a', 1, 9, { title: 'My edited title' }), clip('b', 20, 25)], { chat: { name: 'good.json', spikes: [], messages: [{ t: 1, text: 'hi' }] } }),

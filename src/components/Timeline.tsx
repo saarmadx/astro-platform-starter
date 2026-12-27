@@ -569,8 +569,9 @@ const Timeline = forwardRef<TimelineApi, Props>(function Timeline(p, ref) {
     }
 
     function addZoomAtPlayhead() {
-        const start = srcOf(outNow.current);
-        const z = { start, end: srcOf(Math.min(outLen, outNow.current + 1.5)), scale: 1.25 };
+        // at the very end there is no room after the playhead: it starts a little earlier
+        const from = Math.min(outNow.current, Math.max(0, outLen - 0.5));
+        const z = { start: srcOf(from), end: srcOf(Math.min(outLen, from + 1.5)), scale: 1.25 };
         const list = [...(clip.zooms ?? []), z].sort((a, b) => a.start - b.start);
         p.onBeginEdit();
         p.onUpdate({ zooms: list });
