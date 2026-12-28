@@ -33,13 +33,15 @@ import {
 } from 'lucide-react';
 import { groupTimes, type DWord } from '../lib/captions';
 import { replayLength } from '../lib/fx';
+import { LOOK_SECONDS, lookAmount, lookRecipe } from '../lib/looks';
 import { SFX_KINDS } from '../lib/sfx';
 import { keptSegments, newSegId, segmentsOf, toOutput, toOutputClamped, toSource, withSegs } from '../lib/timeline';
-import type { AudioEvent, Clip, Energy, Layout, Seg, SfxKind, Span, StyleSettings } from '../lib/types';
+import LookGallery from './LookGallery';
+import type { AudioEvent, Clip, Energy, Layout, LookKind, Seg, SfxKind, Span, StyleSettings } from '../lib/types';
 
 export type Selection =
     | { type: 'segs'; ids: string[] }
-    | { type: 'zoom' | 'caption' | 'sfx' | 'shake' | 'sticker'; i: number }
+    | { type: 'zoom' | 'caption' | 'sfx' | 'shake' | 'sticker' | 'look'; i: number }
     | null;
 
 export type TimelineApi = { setPlayhead: (outT: number) => void };
@@ -417,6 +419,8 @@ const Timeline = forwardRef<TimelineApi, Props>(function Timeline(p, ref) {
     const title = clip.hookTitle && clip.hookTitle.text.trim() ? Math.min(outLen, clip.hookTitle.seconds) : 0;
     const nZooms = clip.zooms?.length ?? 0;
     const nShakes = clip.shakes?.length ?? 0;
+    /** the hand-placed effects come after everything else in the Effects row */
+    const looksFrom = nZooms + nShakes + (replay > 0 ? 1 : 0) + (freeze > 0 ? 1 : 0);
     const spanPx = (a: number, b: number) => ({ l: X(a), r: Math.max(X(b), X(a) + 14) });
     const heldLanes = useRef<Lanes[]>([]);
     const fresh = [
@@ -425,7 +429,8 @@ const Timeline = forwardRef<TimelineApi, Props>(function Timeline(p, ref) {
             ...(clip.zooms ?? []).map((z) => spanPx(outOf(z.start), outOf(z.end))),
             ...(clip.shakes ?? []).map((s) => ({ l: X(outOf(s.t)), r: X(outOf(s.t)) + 30 + (SHAKES.find((k) => k.id === s.kind)?.label.length ?? 5) * 6.5 })),
             ...(replay > 0 ? [spanPx(outLen, outLen + replay)] : []),
-            ...(freeze > 0 ? [spanPx(outLen + replay, seqLen)] : [])
+            ...(freeze > 0 ? [spanPx(outLen + replay, seqLen)] : []),
+            ...(clip.looks ?? []).map((l) => spanPx(outOf(l.start), outOf(l.end)))
         ]),
         inLanes((clip.sfx ?? []).map((s) => ({ l: X(outOf(s.t)), r: X(outOf(s.t)) + 30 + (SFX_KINDS.find((k) => k.id === s.kind)?.label.length ?? 5) * 6.5 })), p.hasMusic ? 1 : 0)
     ];
@@ -472,11 +477,12 @@ const Timeline = forwardRef<TimelineApi, Props>(function Timeline(p, ref) {
         else if (s.type === 'sfx') p.onUpdate({ sfx: (clip.sfx ?? []).filter((_, i) => i !== s.i) });
         else if (s.type === 'shake') p.onUpdate({ shakes: (clip.shakes ?? []).filter((_, i) => i !== s.i) });
         else if (s.type === 'sticker') p.onUpdate({ stickers: (clip.stickers ?? []).filter((_, i) => i !== s.i) });
+        else if (s.type === 'look') p.onUpdate({ looks: (clip.looks ?? []).filter((_, i) => i !== s.i) });
         p.setSelection(null);
     }
 
     /** a copy of the selected zoom, text or effect, right after it */
-    const canCopy = p.selection?.type === 'zoom' || p.selection?.type === 'sticker' || p.selection?.type === 'sfx' || p.selection?.type === 'shake';
+    const canCopy = p.selection?.type === 'zoom' || p.selection?.type === 'sticker' || p.selection?.type === 'sfx' || p.selection?.type === 'shake' || p.selection?.type === 'look';
     function copySelection() {
         const s = p.selection;
         if (!s || s.type === 'segs' || s.type === 'caption') return;
@@ -491,10 +497,11 @@ const Timeline = forwardRef<TimelineApi, Props>(function Timeline(p, ref) {
         const stickers = s.type === 'sticker' ? add(clip.stickers, (x) => ({ ...x, id: `st${Date.now().toString(36)}`, ...span(x.start, x.end) })) : undefined;
         const sfx = s.type === 'sfx' ? add(clip.sfx, (x) => ({ ...x, t: point(x.t) })) : undefined;
         const shakes = s.type === 'shake' ? add(clip.shakes, (x) => ({ ...x, t: point(x.t) })) : undefined;
-        const list = zooms ?? stickers ?? sfx ?? shakes;
+        const looks = s.type === 'look' ? add(clip.looks, (l) => ({ ...l, ...span(l.start, l.end) })) : undefined;
+        const list = zooms ?? stickers ?? sfx ?? shakes ?? looks;
         if (!list) return;
         p.onBeginEdit();
-        p.onUpdate({ ...(zooms && { zooms }), ...(stickers && { stickers }), ...(sfx && { sfx }), ...(shakes && { shakes }) });
+        p.onUpdate({ ...(zooms && { zooms }), ...(stickers && { stickers }), ...(sfx && { sfx }), ...(shakes && { shakes }), ...(looks && { looks }) });
         p.setSelection({ type: s.type, i: list.length - 1 });
     }
 
@@ -511,6 +518,15 @@ const Timeline = forwardRef<TimelineApi, Props>(function Timeline(p, ref) {
             p.onUpdate({ shakes });
             p.setSelection({ type: 'shake', i: shakes.length - 1 });
         }
+    }
+
+    /** an effect from the playhead on */
+    function addLook(kind: LookKind) {
+        const from = Math.max(0, Math.min(outNow.current, outLen - 0.5));
+        const looks = [...(clip.looks ?? []), { kind, amount: lookAmount(kind), start: srcOf(from), end: srcOf(Math.min(outLen, from + LOOK_SECONDS)) }];
+        p.onBeginEdit();
+        p.onUpdate({ looks });
+        p.setSelection({ type: 'look', i: looks.length - 1 });
     }
 
     /** the layout menu, for the selected parts or else the one under the playhead */
@@ -799,6 +815,14 @@ const Timeline = forwardRef<TimelineApi, Props>(function Timeline(p, ref) {
             p.onUpdate({ zooms: list });
             label(`Zoom at ${clock(toOutputClamped(o, list[d.index].start, oSpans), true)}, ${(list[d.index].end - list[d.index].start).toFixed(2)}s long`);
             showSnap();
+        } else if (d.kind.startsWith('look-') && d.index !== undefined) {
+            const l = (o.looks ?? [])[d.index];
+            if (!l) return;
+            const list = [...(o.looks ?? [])];
+            list[d.index] = { ...l, ...moveSpan(l.start, l.end, d.kind.slice(5)) };
+            p.onUpdate({ looks: list });
+            label(`${lookRecipe(l.kind)?.label ?? 'Effect'} at ${clock(toOut(list[d.index].start), true)}, ${(toOut(list[d.index].end) - toOut(list[d.index].start)).toFixed(2)}s long`);
+            showSnap();
         } else if (d.kind.startsWith('sticker-') && d.index !== undefined) {
             const st = (o.stickers ?? [])[d.index];
             if (!st) return;
@@ -972,7 +996,7 @@ const Timeline = forwardRef<TimelineApi, Props>(function Timeline(p, ref) {
     const videoRow = rows.row('video');
     const ready = (kind: string, index?: number) => (e: React.PointerEvent) => startDrag(e, kind, { index });
     /** a block that has a length: drag to move, drag its edges to resize */
-    const block = (type: 'zoom' | 'sticker', i: number, a: number, b: number, row: RowId, lane: number, title: string, inner: React.ReactNode) =>
+    const block = (type: 'zoom' | 'sticker' | 'look', i: number, a: number, b: number, row: RowId, lane: number, title: string, inner: React.ReactNode) =>
         onScreen(a, b) && (
             <div
                 key={`${type}${i}`}
@@ -994,7 +1018,7 @@ const Timeline = forwardRef<TimelineApi, Props>(function Timeline(p, ref) {
     );
     const empty: Partial<Record<RowId, { label: string; onClick: (e: React.MouseEvent) => void }>> = {
         text: { label: 'Add text', onClick: addText },
-        fx: { label: 'Add a zoom', onClick: addZoomAtPlayhead },
+        fx: { label: 'Add an effect', onClick: (e) => openMenu(e, 'effect') },
         snd: { label: 'Add a sound', onClick: (e) => openMenu(e, 'sound') }
     };
 
@@ -1008,13 +1032,13 @@ const Timeline = forwardRef<TimelineApi, Props>(function Timeline(p, ref) {
                     {tool2('Cut left', <ArrowLeftToLine size={17} />, 'Remove from the start of this part to the playhead (Q)', () => trimToPlayhead('start'))}
                     {tool2('Cut right', <ArrowRightToLine size={17} />, 'Remove from the playhead to the end of this part (W)', () => trimToPlayhead('end'))}
                     {tool2('Delete', <Trash2 size={17} />, 'Delete what is selected; the gap closes (Delete)', deleteSelection, { off: !sel || sel.type === 'caption' })}
-                    {tool2('Copy', <Copy size={17} />, 'Copy the selected zoom, text or sound (Ctrl+D)', copySelection, { off: !canCopy })}
+                    {tool2('Copy', <Copy size={17} />, 'Copy the selected zoom, effect, text or sound (Ctrl+D)', copySelection, { off: !canCopy })}
                 </div>
                 <div className="tl-sep" />
                 <div className="tl-tools">
                     {tool2('Text', <Type size={17} />, 'Add text at the playhead (T)', addText, { extra: 'tl-c-text' })}
                     {tool2('Zoom', <ZoomIn size={17} />, 'Add a zoom at the playhead (Z)', addZoomAtPlayhead, { extra: 'tl-c-fx' })}
-                    {tool2('Effect', <Sparkles size={17} />, 'Add a shake or flash at the playhead', (e) => openMenu(e, 'effect'), { extra: 'tl-c-fx' })}
+                    {tool2('Effect', <Sparkles size={17} />, 'Add an effect at the playhead: glitch, black & white, VHS, shake…', (e) => openMenu(e, 'effect'), { extra: 'tl-c-fx' })}
                     {tool2('Sound', <Music size={17} />, 'Add a sound effect at the playhead', (e) => openMenu(e, 'sound'), { extra: 'tl-c-snd' })}
                     {tool2('Layout', <LayoutPanelTop size={17} />, 'Change the layout of the selected part', (e) => openMenu(e, 'part'), { extra: 'tl-c-vid' })}
                     {tool2('Marker', <Flag size={17} />, 'Add or remove a marker at the playhead (M)', toggleMarker, { extra: 'tl-rare' })}
@@ -1146,6 +1170,12 @@ const Timeline = forwardRef<TimelineApi, Props>(function Timeline(p, ref) {
                                 <span className="tl-handle tl-handle-r" onPointerDown={ready('freeze')} />
                             </div>
                         )}
+
+                        {(clip.looks ?? []).map((l, i) => {
+                            const k = lookRecipe(l.kind);
+                            return (visible(l.start) || visible(l.end - 0.01) || outOf(l.end) - outOf(l.start) > 0.02) &&
+                                block('look', i, outOf(l.start), outOf(l.end), 'fx', fxLanes.of[looksFrom + i], `${k?.label ?? 'Effect'}. Drag to move it, drag the edges to make it longer or shorter.`, <><span>{k?.icon}</span> <span className="truncate">{k?.label}</span></>);
+                        })}
 
                         {/* the parts of the video, with their sound as water underneath */}
                         {segOut.map((r, idx) => {
@@ -1285,7 +1315,17 @@ const Timeline = forwardRef<TimelineApi, Props>(function Timeline(p, ref) {
                         </>
                     )}
                     {menu.kind === 'sound' && SFX_KINDS.map((k) => <button key={k.id} onClick={() => { addPoint({ sfx: k.id }); setMenu(null); }}><span className="w-5">{k.icon}</span>{k.label}</button>)}
-                    {menu.kind === 'effect' && SHAKES.map((k) => <button key={k.id} onClick={() => { addPoint({ shake: k.id }); setMenu(null); }}><span className="w-5">{k.icon}</span>{k.label}</button>)}
+                    {menu.kind === 'effect' && (
+                        <>
+                            <p className="tl-menu-title">Quick hits, at the playhead</p>
+                            <div className="flex">
+                                {SHAKES.map((k) => <button key={k.id} onClick={() => { addPoint({ shake: k.id }); setMenu(null); }}><span>{k.icon}</span>{k.label}</button>)}
+                            </div>
+                            <div className="tl-menu-sep" />
+                            <p className="tl-menu-title">Effects with a length: drag them where you want</p>
+                            <LookGallery thumbs={p.thumbs} at={srcOf(Math.min(outNow.current, outLen))} onPick={(k) => { addLook(k); setMenu(null); }} />
+                        </>
+                    )}
                     {menu.kind === 'keys' && KEYS.map(([k, what]) => <p key={k}><kbd>{k}</kbd>{what}</p>)}
                 </div>
             )}

@@ -1,4 +1,5 @@
 import { camBox, composition, replayZoom } from './layouts';
+import { lookFilters, lookFrames } from './looks';
 import { FFmpeg, FFFSType } from '@ffmpeg/ffmpeg';
 import { appFetch, appUp } from './appServer';
 import { bleepSpans } from './censor';
@@ -477,6 +478,7 @@ async function prepareAssets(o: RenderOptions, W: number, H: number): Promise<As
     const chat = style.chatOverlay?.on ? chatStates(clip, o.chat) : [];
     for (let i = 0; i < chat.length; i++) files.push({ path: `/chat_${i}.png`, data: await textOverlayPng(W, H, (ctx) => drawChatBox(ctx, chat[i].lines, style)) });
     for (let i = 0; i < (clip.stickers ?? []).length; i++) files.push({ path: `/sticker_${i}.png`, data: await textOverlayPng(W, H, (ctx) => drawSticker(ctx, clip.stickers![i])) });
+    for (const [i, l] of (clip.looks ?? []).entries()) for (const [k, paint] of lookFrames(l).entries()) files.push({ path: `/look_${i}_${k}.png`, data: await textOverlayPng(W, H, paint) });
     if (style.emojis && tpl.id !== 'none') {
         const groups = groupWords(displayWords(o.words, clip, style, o.speakers, true), perLine(style));
         const events = emojiEvents(clip, groups).slice(0, 10);
@@ -789,6 +791,22 @@ function videoPartCommand(o: RenderOptions, input: string, ws: number, we: numbe
         if (a < -0.2 || a > partLen) continue;
         g.push(`[${v}]drawbox=x=0:y=0:w=iw:h=ih:color=white@0.6:t=fill:enable='between(t,${a.toFixed(2)},${(a + 0.09).toFixed(2)})'[vfl${i}]`);
         v = `vfl${i}`;
+    }
+    // effects placed on the timeline: under the captions and texts
+    for (const [i, l] of (clip.looks ?? []).entries()) {
+        const a = rel(outT(l.start));
+        const b = rel(outT(l.end));
+        if (b <= 0 || a >= partLen || b - a < 0.02) continue;
+        const fx = lookFilters(l, a, b, ws, W);
+        if (fx.filters.length) {
+            g.push(`[${v}]${fx.filters.join(',')}[vlk${i}]`);
+            v = `vlk${i}`;
+        }
+        fx.frames.forEach((on, k) => {
+            inputs.push('-i', `/look_${i}_${k}.png`);
+            g.push(`[${v}][${n++}:v]overlay=0:0:enable='${on}'[vlk${i}_${k}]`);
+            v = `vlk${i}_${k}`;
+        });
     }
     if (freezeHere && tm.freeze) {
         g.push(`[${v}]tpad=stop_mode=clone:stop_duration=${(tm.freeze + 0.2).toFixed(2)}[vz]`);

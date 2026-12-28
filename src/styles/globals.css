@@ -193,6 +193,7 @@
     .tl-title, .tl-sticker { background: var(--text); }
     .tl-title, .tl-replay, .tl-freeze, .tl-music { cursor: default; }
     .tl-zoom { background: var(--fx); color: #261000; }
+    .tl-look { background: #ff5c8a; color: #2b000f; }
     .tl-shake { background: #ffc53d; color: #261a00; }
     .tl-replay { background: #d6569e; }
     .tl-freeze { background: #35c6dd; color: #04252b; }
@@ -255,6 +256,9 @@
     .tl-menu button:hover kbd { @apply text-ink/60; }
     .tl-menu-title { @apply px-2 pt-1 pb-1.5 text-xs font-semibold text-white/45; }
     .tl-menu-sep { @apply my-1 h-px bg-white/10; }
+    .tl-looks { @apply grid w-[min(560px,calc(100vw-40px))] grid-cols-3 gap-1.5 p-1 sm:grid-cols-5; }
+    .tl-menu .tl-looks button { @apply flex-col gap-1 p-1 text-center text-[11px]; }
+    .tl-looks canvas { @apply aspect-[8/5] w-full rounded-md; }
     .tl-menu-keys { @apply grid gap-1.5 p-3.5; }
     .tl-menu-keys p { @apply flex items-center gap-3 text-white/75; }
     .tl-menu-keys kbd { @apply min-w-[86px] py-0.5 text-center font-sans text-[11px] font-bold; }

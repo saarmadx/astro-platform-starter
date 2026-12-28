@@ -5,9 +5,10 @@ import { camBox, composition, hasCamSize, hasFacecam, replayZoom, type Panel } f
 import { captionSize, captionY, displayText, emojiEvents, groupTimes, type DWord } from './captions';
 import { aspectRatio, coverBox, cropPath, easedScale, frameWindow, posAt, zoomBox, type Box } from './geometry';
 import { getTemplate, TITLE_FONT } from './templates';
-import { outputDuration, styleAt, toOutputClamped } from './timeline';
+import { keptSegments, outputDuration, styleAt, toOutputClamped } from './timeline';
 import { allShakes, allZooms, PIP_DEFAULT, replayLength, replayMidpoint } from './fx';
 import type { Brand, Clip, Sticker, StyleSettings, Watermark, Zoom } from './types';
+import { applyLook } from './looks';
 import { chatStateAt, drawChatBox, type ChatState } from './chatOverlay';
 
 export type Scene = {
@@ -361,6 +362,13 @@ export function drawScene(ctx: CanvasRenderingContext2D, video: HTMLVideoElement
         ctx.fillRect(0, 0, W, H);
     }
     const outT = s.freezing != null ? outputDuration(s.clip) : toOutputClamped(s.clip, t);
+    // effects placed on the timeline change the picture, not the captions and texts on it
+    if (!s.replaying && s.clip.looks?.length) {
+        const kept = keptSegments(s.clip);
+        const last = kept.length ? kept[kept.length - 1].end : s.clip.end;
+        const at = Math.min(s.freezing != null ? last : t, last - 0.02); // the freeze ending holds the last picture
+        for (const l of s.clip.looks) if (at >= l.start && at < l.end) applyLook(ctx, l, toOutputClamped(s.clip, at));
+    }
 
     if (s.freezing == null && !s.replaying) {
         drawCaptions(ctx, t, s);

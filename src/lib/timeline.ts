@@ -248,6 +248,11 @@ export function splitIntoParts(clip: Clip, words: Word[], n: number): Clip[] {
             sfx: (clip.sfx ?? []).filter((x) => has(x.t)),
             shakes: (clip.shakes ?? []).filter((x) => has(x.t)),
             stickers: (clip.stickers ?? []).filter((st) => has(st.start)),
+            looks: (clip.looks ?? []).flatMap((l) => {
+                const from = Math.max(l.start, start);
+                const to = Math.min(l.end, end);
+                return to - from > 0.05 ? [{ ...l, start: from, end: to }] : [];
+            }),
             markers: (clip.markers ?? []).filter((m) => has(m)),
             translation: clip.translation
         });

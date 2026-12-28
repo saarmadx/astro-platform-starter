@@ -64,6 +64,8 @@ export type Clip = {
     sfx?: { t: number; kind: SfxKind }[];
     /** screen shakes / flashes (absolute source times) */
     shakes?: { t: number; kind: 'shake' | 'flash' | 'both' }[];
+    /** effects placed by hand, each on its own stretch (absolute source times) */
+    looks?: Look[];
     /** replay a moment slowed down after the clip */
     /** where the action is through the clip (centre of the motion, fraction of the source width) */
     actionTrack?: { t: number; x: number }[];
@@ -104,6 +106,10 @@ export type Span = { start: number; end: number };
 /** A zoom. Without a point it zooms on the middle; with one (fx, fy: fractions of the source
  *  video frame) it zooms on that point, e.g. the eyes. `ease` = seconds of slow push-in. */
 export type Zoom = Span & { scale: number; fx?: number; fy?: number; ease?: number; /** added by face zoom on awkward silences */ face?: boolean };
+
+export type LookKind = 'bw' | 'film' | 'cold' | 'gold' | 'vivid' | 'negative' | 'night' | 'glitch' | 'vhs' | 'blur' | 'pixels' | 'speed' | 'leak' | 'edges' | 'bars';
+/** An effect placed on the timeline by hand (see looks.ts); amount = strength, 0..1. */
+export type Look = Span & { kind: LookKind; amount: number };
 
 /** One part of a clip on the timeline. Each part can have its own framing. */
 export type Seg = { id: string; start: number; end: number; layout?: Layout; cropX?: number; /** facecam height for this part (split layout) */ splitRatio?: number };

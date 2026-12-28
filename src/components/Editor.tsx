@@ -5,6 +5,7 @@ import { bleepSpans } from '../lib/censor';
 import { buildSrt, displayWords, groupWords, moveCaption, type DWord } from '../lib/captions';
 import { drawScene, drawVideoLayer, roundRect, sourcePointAt, stickerBox, wrap } from '../lib/draw';
 import { allSfx, autoReplay, autoSfx, autoShakes, autoTeaser, cutTimes, PIP_DEFAULT, replayLength, replayMidpoint, teaserAt, teaserLength } from '../lib/fx';
+import { LOOKS, lookRecipe } from '../lib/looks';
 import { playSfx, SFX_KINDS } from '../lib/sfx';
 import { closeVideo, detectFacecam, openVideo } from '../lib/faces';
 import { analyseAction } from '../lib/action';
@@ -17,7 +18,7 @@ import { useFollow, withFound } from '../lib/useFollow';
 import { ensureSegs, keptSegments, outputDuration, removeRanges, segmentsOf, silenceCuts, skipCut, splitIntoParts, toOutputClamped, toSource, withSegs, trimTo } from '../lib/timeline';
 import { titleIdeas } from '../lib/titles';
 import { fixPrompts, parseFixes, replacePhrase } from '../lib/fixwords';
-import type { Aspect, Brand, CaptionPosition, Clip, Layout, Project, SfxKind, StyleSettings, Word } from '../lib/types';
+import type { Aspect, Brand, CaptionPosition, Clip, Layout, Look, LookKind, Project, SfxKind, StyleSettings, Word } from '../lib/types';
 import { isMoment, MOMENT_HELP } from '../lib/types';
 import { renderClip } from '../lib/video';
 import { enqueueExport, useExportJobs } from '../lib/exportQueue';
@@ -1388,6 +1389,21 @@ export default function Editor({ project, clipId, video, brand, onChange, onPatc
                 />
                 </div>
             )}
+            {selection?.type === 'look' && clip.looks?.[selection.i] && (
+                <LookBar
+                    look={clip.looks[selection.i]}
+                    onChange={(patch, step) => (step ? editClip : setClip)({ looks: clip.looks!.map((l, i) => (i === selection.i ? { ...l, ...patch } : l)) })}
+                    onWhole={() => {
+                        const kept = keptSegments(clip);
+                        editClip({ looks: clip.looks!.map((l, i) => (i === selection.i ? { ...l, start: kept[0].start, end: kept[kept.length - 1].end } : l)) });
+                    }}
+                    onRemove={() => {
+                        editClip({ looks: clip.looks!.filter((_, i) => i !== selection.i) });
+                        setSelection(null);
+                    }}
+                    onClose={() => setSelection(null)}
+                />
+            )}
             <Timeline
                 ref={timelineRef}
                 clip={clip}
@@ -2323,5 +2339,26 @@ function TranscriptPanel({ groups, clip, time, chat, onSeek, onEdit }: { groups:
             </div>
             {tab === 'words' && <p className="mx-3 mb-3 rounded-xl border border-line bg-surface px-3 py-2.5 text-xs leading-relaxed text-muted"><b className="text-white">Click a word</b> to jump there. <b className="text-white">Double-click</b> to fix the words.</p>}
         </aside>
+    );
+}
+
+/** The settings of the effect that is selected in the timeline. */
+function LookBar({ look, onChange, onWhole, onRemove, onClose }: { look: Look; onChange: (patch: Partial<Look>, step: boolean) => void; onWhole: () => void; onRemove: () => void; onClose: () => void }) {
+    return (
+        <div className="tl-capedit" data-look-bar>
+            <div className="panel flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2.5">
+                <select className="input w-auto! py-1.5!" aria-label="Effect" value={look.kind} onChange={(e) => onChange({ kind: e.target.value as LookKind }, true)}>
+                    {LOOKS.map((l) => <option key={l.id} value={l.id}>{l.icon} {l.label}</option>)}
+                </select>
+                <label className="flex min-w-48 flex-1 items-center gap-2 text-xs font-semibold text-white/70">
+                    Strength
+                    <input type="range" min={0.2} max={1} step={0.05} value={look.amount} aria-label={`${lookRecipe(look.kind)?.label} strength`} onChange={(e) => onChange({ amount: +e.target.value }, false)} className="w-full accent-[var(--color-accent)]" />
+                    <span className="w-9 text-right tabular-nums">{Math.round(look.amount * 100)}%</span>
+                </label>
+                <button className="tl-btn" onClick={onWhole}>Whole clip</button>
+                <button className="tl-btn" onClick={onRemove}>Remove</button>
+                <button className="tl-btn" onClick={onClose}>Done</button>
+            </div>
+        </div>
     );
 }
